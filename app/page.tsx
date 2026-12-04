@@ -25,6 +25,9 @@ export default function ChatPage() {
   const [myProfile, setMyProfile] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Mobile View State
+  const [isMobileChatOpen, setIsMobileChatOpen] = useState(false);
+
   // Global Online Users State
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
 
@@ -67,7 +70,7 @@ export default function ChatPage() {
   const [saveComment, setSaveComment] = useState('');
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; message: Message | null } | null>(null);
 
-  // 1. Initialize User & Auth
+  // Initialize User & Auth
   useEffect(() => {
     const getUser = async () => {
       const { data: { session } } = await supabase.auth.getSession();
@@ -84,14 +87,10 @@ export default function ChatPage() {
     getUser();
   }, [router]);
 
-  // 2. Global Presence (Online Users)
+  // Global Presence (Online Users)
   useEffect(() => {
     if (!user || !myProfile) return;
-
-    const channel = supabase.channel('global_presence', {
-      config: { presence: { key: user.id } },
-    });
-
+    const channel = supabase.channel('global_presence', { config: { presence: { key: user.id } } });
     channel
       .on('presence', { event: 'sync' }, () => {
         const state = channel.presenceState();
@@ -105,109 +104,59 @@ export default function ChatPage() {
         setOnlineUsers(uniqueUsers);
       })
       .subscribe(async (status) => {
-        if (status === 'SUBSCRIBED') {
-          await channel.track({
-            user_id: user.id,
-            username: myProfile.username || 'Anonymous',
-          });
-        }
+        if (status === 'SUBSCRIBED') await channel.track({ user_id: user.id, username: myProfile.username || 'Anonymous' });
       });
-
     return () => { supabase.removeChannel(channel); };
   }, [user, myProfile]);
 
-  // 3. Fetch Conversations
-    const fetchConversations = async () => {
+  // Fetch Conversations
+  const fetchConversations = async () => {
     if (!user) return;
-    
-    // We explicitly name the joined table 'conversation_participants' and include the user_id
-    const { data, error } = await supabase
-      .from('conversations')
-      .select(`
-        id, 
-        name, 
-        is_group, 
-        invite_code, 
-        created_at,
-        conversation_participants (
-          user_id,
-          profiles (*)
-        )
-      `)
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      console.error("Error fetching conversations:", JSON.stringify(error, null, 2));
-    }
-
+    const { data, error } = await supabase.from('conversations').select(`id, name, is_group, invite_code, created_at, conversation_participants (user_id, profiles (*))`).order('created_at', { ascending: false });
+    if (error) console.error("Error fetching conversations:", JSON.stringify(error, null, 2));
     if (data) {
       const formattedConvs = data.map((c: any) => ({
-        id: c.id, 
-        name: c.name, 
-        is_group: c.is_group, 
-        invite_code: c.invite_code,
+        id: c.id, name: c.name, is_group: c.is_group, invite_code: c.invite_code,
         participants: c.conversation_participants.map((p: any) => p.profiles)
       }));
-      
       setConversations(formattedConvs);
-      
-      if (!activeConv && formattedConvs.length > 0) {
-        setActiveConv(formattedConvs[0]);
-      } else if (activeConv) {
+      if (!activeConv && formattedConvs.length > 0) setActiveConv(formattedConvs[0]);
+      else if (activeConv) {
         const updatedActive = formattedConvs.find((c: any) => c.id === activeConv.id);
         if (updatedActive) setActiveConv(updatedActive);
       }
     }
   };
-
   useEffect(() => { fetchConversations(); }, [user]);
 
-  // 4. Fetch Messages & Realtime for Active Chat
+  // Fetch Messages & Realtime
   useEffect(() => {
     if (!activeConv || !user) return;
-
     const fetchMessages = async () => {
       const { data } = await supabase.from('messages').select('*').eq('conversation_id', activeConv.id).order('created_at', { ascending: true });
       if (data) setMessages(data);
     };
     fetchMessages();
-
-    const subscription = supabase
-      .channel(`chat_${activeConv.id}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${activeConv.id}` }, payload => {
-        setMessages((current) => {
-          if (current.find(m => String(m.id) === String(payload.new.id))) return current;
-          return [...current, payload.new as Message];
-        });
-      })
-      .subscribe();
-
+    const subscription = supabase.channel(`chat_${activeConv.id}`).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${activeConv.id}` }, payload => {
+        setMessages((current) => current.find(m => String(m.id) === String(payload.new.id)) ? current : [...current, payload.new as Message]);
+      }).subscribe();
     return () => { supabase.removeChannel(subscription); };
   }, [activeConv, user]);
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
-  // 5. Start a New Chat
+  // Start a New Chat
   const openNewChatModal = async () => {
     setNewChatModalOpen(true);
     if (!user) return;
-    const { data, error } = await supabase.from('profiles').select('*').neq('id', user.id);
-    if (error) {
-      alert("Failed to load users: " + error.message);
-    } else if (data) {
-      setAllUsers(data);
-    }
+    const { data } = await supabase.from('profiles').select('*').neq('id', user.id);
+    if (data) setAllUsers(data);
   };
 
   const handleCreateChat = async () => {
     if (selectedUsers.length === 0) return;
     setIsCreatingChat(true);
-    
-    const { data, error } = await supabase.rpc('create_conversation', {
-      participant_ids: selectedUsers,
-      group_name: selectedUsers.length > 1 ? groupName || 'New Group' : null
-    });
-
+    const { data, error } = await supabase.rpc('create_conversation', { participant_ids: selectedUsers, group_name: selectedUsers.length > 1 ? groupName || 'New Group' : null });
     if (error) {
       alert("Error creating chat: " + error.message);
       setIsCreatingChat(false);
@@ -216,82 +165,46 @@ export default function ChatPage() {
       setSelectedUsers([]);
       setGroupName('');
       await fetchConversations();
-      
-      // Find the newly created chat and set it active
       const { data: newConv } = await supabase.from('conversations').select('*, conversation_participants(profiles(*))').eq('id', data).single();
       if (newConv) {
-        setActiveConv({
-          id: newConv.id, name: newConv.name, is_group: newConv.is_group, invite_code: newConv.invite_code,
-          participants: newConv.conversation_participants.map((p: any) => p.profiles)
-        });
+        setActiveConv({ id: newConv.id, name: newConv.name, is_group: newConv.is_group, invite_code: newConv.invite_code, participants: newConv.conversation_participants.map((p: any) => p.profiles) });
+        setIsMobileChatOpen(true); // Open chat on mobile after creating
       }
       setIsCreatingChat(false);
     }
   };
 
-  // 6. Send Message
-     // 6. Send Message
+  // Send Message
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    
-    if (!user || !activeConv) {
-      alert("No active conversation selected.");
-      return;
-    }
-
+    if (!user || !activeConv) return;
     let content = newMessage.trim();
     let videoId = null;
-
     if (videoUrl.trim()) {
       videoId = getYouTubeId(videoUrl.trim());
       if (!videoId) { alert("Invalid YouTube link!"); return; }
     }
-
     if (!content && !videoId) return;
 
-    // 1. Backup the inputs in case it fails
-    const backupMessage = newMessage;
-    const backupVideo = videoUrl;
-
-    // 2. Optimistically clear inputs and show message instantly
-    setNewMessage(''); 
-    setVideoUrl('');
+    const backupMessage = newMessage; const backupVideo = videoUrl;
+    setNewMessage(''); setVideoUrl('');
 
     const tempId = `temp-${Date.now()}`;
-    const tempMsg: Message = {
-      id: tempId,
-      content: content || null,
-      video_id: videoId,
-      clip_start: null,
-      clip_end: null,
-      user_id: user.id,
-      conversation_id: activeConv.id
-    };
-    
+    const tempMsg: Message = { id: tempId, content: content || null, video_id: videoId, clip_start: null, clip_end: null, user_id: user.id, conversation_id: activeConv.id };
     setMessages(prev => [...prev, tempMsg]);
 
-    // 3. Insert into database and request the newly created row back (.select().single())
-    const { data, error } = await supabase.from('messages').insert({ 
-      content: content || null, 
-      video_id: videoId, 
-      user_id: user.id, 
-      conversation_id: activeConv.id 
-    }).select().single();
+    const { data, error } = await supabase.from('messages').insert({ content: content || null, video_id: videoId, user_id: user.id, conversation_id: activeConv.id }).select().single();
 
-    // 4. Handle the result
     if (error) {
-      console.error("Message send error:", error);
-      alert(`Failed to send message: ${error.message}`);
-      // Remove the fake message and restore the text
+      console.error(error); alert(`Failed to send: ${error.message}`);
       setMessages(prev => prev.filter(m => m.id !== tempId));
-      setNewMessage(backupMessage);
-      setVideoUrl(backupVideo);
+      setNewMessage(backupMessage); setVideoUrl(backupVideo);
     } else if (data) {
-      // Replace the temporary message with the real database message
       setMessages(prev => prev.map(m => m.id === tempId ? data : m));
     }
   };
 
+  // Stories Logic
   const fetchStories = async () => {
     const { data } = await supabase.from('stories').select('*, profiles:profiles!stories_user_id_fkey(username, avatar_url)').order('created_at', { ascending: false });
     if (data) setStories(data as any);
@@ -311,10 +224,7 @@ export default function ChatPage() {
     fetchStoryData();
     const subscription = supabase.channel(`story_comments:${activeStory.id}`).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'story_comments', filter: `story_id=eq.${activeStory.id}` }, async payload => {
         const { data: profile } = await supabase.from('profiles').select('username, avatar_url').eq('id', payload.new.user_id).single();
-        setStoryComments((current) => {
-          if (current.find(c => c.id === payload.new.id)) return current;
-          return [...current, { ...payload.new, profiles: profile }] as any;
-        });
+        setStoryComments((current) => current.find(c => c.id === payload.new.id) ? current : [...current, { ...payload.new, profiles: profile }] as any);
       }).subscribe();
     return () => { supabase.removeChannel(subscription); };
   }, [activeStory, user]);
@@ -334,13 +244,8 @@ export default function ChatPage() {
 
   const toggleLike = async () => {
     if (!user || !activeStory) return;
-    if (hasLiked) {
-      setHasLiked(false); setActiveStoryLikes(prev => Math.max(0, prev - 1));
-      await supabase.from('story_likes').delete().match({ story_id: activeStory.id, user_id: user.id });
-    } else {
-      setHasLiked(true); setActiveStoryLikes(prev => prev + 1);
-      await supabase.from('story_likes').insert({ story_id: activeStory.id, user_id: user.id });
-    }
+    if (hasLiked) { setHasLiked(false); setActiveStoryLikes(p => Math.max(0, p - 1)); await supabase.from('story_likes').delete().match({ story_id: activeStory.id, user_id: user.id }); }
+    else { setHasLiked(true); setActiveStoryLikes(p => p + 1); await supabase.from('story_likes').insert({ story_id: activeStory.id, user_id: user.id }); }
   };
 
   const submitStoryComment = async () => {
@@ -355,20 +260,16 @@ export default function ChatPage() {
   const confirmSaveToLibrary = async () => { if (!user || !activeSaveMessage) return; const parsedSectionId = saveSectionId === '' ? null : parseInt(saveSectionId); await supabase.from('saved_clips').insert({ content: saveComment.trim() || null, video_id: activeSaveMessage.video_id, clip_start: activeSaveMessage.clip_start, clip_end: activeSaveMessage.clip_end, user_id: user.id, section_id: parsedSectionId }); alert("Saved!"); setSaveModalOpen(false); };
   const openClipMenu = (videoId: string) => { setActiveVideoId(videoId); setClipStart('0:00'); setClipEnd('0:30'); setClipComment(''); setClipModalOpen(true); setContextMenu(null); };
 
-  if (isLoading) return <div>Loading Beam...</div>;
+  if (isLoading) return <div style={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center', background: '#09090b', color: 'white' }}>Loading Beam...</div>;
 
-  const activeConvName = activeConv?.is_group 
-    ? activeConv.name 
-    : activeConv?.participants.find(p => p.id !== user.id)?.username || 'Unknown User';
-
-  const activeConvAvatar = activeConv?.is_group 
-    ? null 
-    : activeConv?.participants.find(p => p.id !== user.id)?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeConv?.participants.find(p => p.id !== user.id)?.id}`;
+  const activeConvName = activeConv?.is_group ? activeConv.name : activeConv?.participants.find(p => p.id !== user.id)?.username || 'Unknown User';
+  const activeConvAvatar = activeConv?.is_group ? null : activeConv?.participants.find(p => p.id !== user.id)?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeConv?.participants.find(p => p.id !== user.id)?.id}`;
 
   return (
     <div className={styles.layout}>
       
-      <aside className={styles.sidebar}>
+      {/* SIDEBAR - Hidden on mobile if chat is open */}
+      <aside className={`${styles.sidebar} ${isMobileChatOpen ? styles.mobileHidden : ''}`}>
         <div className={styles.brand}><span>⚡</span> Beam</div>
         
         <div className={styles.profileCard} onClick={() => router.push('/profile')}>
@@ -376,14 +277,7 @@ export default function ChatPage() {
           <div className={styles.profileInfo}><h3>{myProfile?.username || 'User'}</h3><p>View Profile</p></div>
         </div>
 
-        {/* NEW: My Invite Link Button */}
-        <button 
-          onClick={() => {
-            navigator.clipboard.writeText(`${window.location.origin}/invite/${user.id}`);
-            alert("Your personal chat link has been copied! Send it to anyone to start chatting.");
-          }}
-          style={{ background: '#18181b', color: '#3b82f6', border: '1px dashed #3b82f6', padding: '10px', borderRadius: '8px', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-        >
+        <button onClick={() => { navigator.clipboard.writeText(`${window.location.origin}/invite/${user.id}`); alert("Link copied!"); }} style={{ background: '#18181b', color: '#3b82f6', border: '1px dashed #3b82f6', padding: '10px', borderRadius: '8px', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
           🔗 Copy My Chat Link
         </button>
 
@@ -401,7 +295,7 @@ export default function ChatPage() {
               const displayAvatar = isDm ? otherUser?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${otherUser?.id}` : null;
               
               return (
-                <div key={conv.id} className={`${styles.convItem} ${activeConv?.id === conv.id ? styles.convItemActive : ''}`} onClick={() => setActiveConv(conv)}>
+                <div key={conv.id} className={`${styles.convItem} ${activeConv?.id === conv.id ? styles.convItemActive : ''}`} onClick={() => { setActiveConv(conv); setIsMobileChatOpen(true); }}>
                   {isDm ? <img src={displayAvatar!} style={{ width: '36px', height: '36px', borderRadius: '50%' }} /> : <div className={styles.convAvatar}>{displayName?.substring(0, 2).toUpperCase()}</div>}
                   <div className={styles.convInfo}>
                     <h4>{displayName}</h4>
@@ -413,7 +307,6 @@ export default function ChatPage() {
           </div>
         </div>
 
-        {/* GLOBAL ONLINE USERS */}
         <div style={{ marginTop: '10px' }}>
           <div className={styles.sectionTitle}>Online — {onlineUsers.length}</div>
           <div className={styles.onlineList} style={{ maxHeight: '150px', overflowY: 'auto' }}>
@@ -448,25 +341,20 @@ export default function ChatPage() {
         </div>
       </aside>
 
-      <main className={styles.mainArea}>
+      {/* MAIN CHAT - Hidden on mobile if chat is NOT open */}
+      <main className={`${styles.mainArea} ${!isMobileChatOpen ? styles.mobileHidden : ''}`}>
         <header className={styles.header}>
           {activeConv ? (
-             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+             <div style={{ display: 'flex', alignItems: 'center', gap: '12px', width: '100%' }}>
+               <button className={styles.mobileBackBtn} onClick={() => setIsMobileChatOpen(false)}>←</button>
                {activeConv.is_group ? <div className={styles.convAvatar}>{activeConvName?.substring(0, 2).toUpperCase()}</div> : <img src={activeConvAvatar!} style={{ width: '40px', height: '40px', borderRadius: '50%' }} />}
-               <div>
+               <div style={{ flex: 1 }}>
                  <h2 style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0 }}>{activeConvName}</h2>
-                 {activeConv.is_group && <p style={{ fontSize: '0.75rem', color: '#a1a1aa', margin: 0 }}>{activeConv.participants.map(p => p.username).join(', ')}</p>}
+                 {activeConv.is_group && <p style={{ fontSize: '0.75rem', color: '#a1a1aa', margin: 0, display: 'none' }}>{activeConv.participants.map(p => p.username).join(', ')}</p>}
                </div>
                {activeConv.is_group && (
-                 <button 
-                   onClick={() => {
-                     const link = `${window.location.origin}/invite/${activeConv.invite_code}`;
-                     navigator.clipboard.writeText(link);
-                     alert("Group invite link copied to clipboard!");
-                   }}
-                   style={{ marginLeft: 'auto', background: '#18181b', color: '#3b82f6', border: '1px solid #27272a', padding: '6px 12px', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem' }}
-                 >
-                   🔗 Invite to Group
+                 <button onClick={() => { const link = `${window.location.origin}/invite/${activeConv.invite_code}`; navigator.clipboard.writeText(link); alert("Copied!"); }} style={{ background: '#18181b', color: '#3b82f6', border: '1px solid #27272a', padding: '6px 12px', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem' }}>
+                   Invite
                  </button>
                )}
              </div>
@@ -480,7 +368,6 @@ export default function ChatPage() {
             const isMe = msg.user_id === user?.id;
             const isClip = msg.clip_start !== null && msg.clip_end !== null;
             const sender = activeConv?.participants.find(p => p.id === msg.user_id);
-            
             return (
               <div key={msg.id} className={`${styles.messageRow} ${isMe ? styles.messageRowMe : styles.messageRowOther}`} onContextMenu={(e) => { if (!msg.video_id) return; e.preventDefault(); setContextMenu({ x: e.pageX, y: e.pageY, message: msg }); }}>
                 {!isMe && activeConv?.is_group && <span style={{ fontSize: '0.75rem', color: '#a1a1aa', marginBottom: '4px', marginLeft: '8px' }}>{sender?.username || 'User'}</span>}
@@ -517,55 +404,97 @@ export default function ChatPage() {
         )}
       </main>
 
+      {/* MODALS */}
       {newChatModalOpen && (
         <div className={styles.modalOverlay}>
           <div className={styles.modalContent}>
             <h2 className={styles.modalTitle}>New Message</h2>
-            
-            <input 
-              type="text" placeholder="Search users..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
-              className={styles.timeInput} style={{ textAlign: 'left', fontFamily: 'inherit', width: '100%', marginBottom: '16px' }}
-            />
-
-            {selectedUsers.length > 1 && (
-              <input 
-                type="text" placeholder="Group Name (Optional)" value={groupName} onChange={(e) => setGroupName(e.target.value)}
-                className={styles.timeInput} style={{ textAlign: 'left', fontFamily: 'inherit', width: '100%', marginBottom: '16px' }}
-              />
-            )}
-
+            <input type="text" placeholder="Search users..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className={styles.timeInput} style={{ textAlign: 'left', fontFamily: 'inherit', width: '100%', marginBottom: '16px' }} />
+            {selectedUsers.length > 1 && <input type="text" placeholder="Group Name (Optional)" value={groupName} onChange={(e) => setGroupName(e.target.value)} className={styles.timeInput} style={{ textAlign: 'left', fontFamily: 'inherit', width: '100%', marginBottom: '16px' }} />}
             <div className={styles.searchUserList}>
               {allUsers.filter(u => u.username.toLowerCase().includes(searchQuery.toLowerCase())).map(u => (
                 <label key={u.id} className={styles.userCheckboxLabel}>
-                  <input 
-                    type="checkbox" 
-                    checked={selectedUsers.includes(u.id)}
-                    onChange={(e) => {
-                      if (e.target.checked) setSelectedUsers([...selectedUsers, u.id]);
-                      else setSelectedUsers(selectedUsers.filter(id => id !== u.id));
-                    }}
-                  />
+                  <input type="checkbox" checked={selectedUsers.includes(u.id)} onChange={(e) => e.target.checked ? setSelectedUsers([...selectedUsers, u.id]) : setSelectedUsers(selectedUsers.filter(id => id !== u.id))} />
                   <img src={u.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${u.id}`} style={{ width: '32px', height: '32px', borderRadius: '50%' }} />
                   <span>{u.username}</span>
                 </label>
               ))}
             </div>
-
             <div className={styles.modalButtons}>
               <button onClick={() => setNewChatModalOpen(false)} className={styles.cancelBtn}>Cancel</button>
-              <button onClick={handleCreateChat} className={styles.confirmBtn} disabled={selectedUsers.length === 0 || isCreatingChat}>
-                {isCreatingChat ? 'Creating...' : 'Start Chat'}
-              </button>
+              <button onClick={handleCreateChat} className={styles.confirmBtn} disabled={selectedUsers.length === 0 || isCreatingChat}>{isCreatingChat ? 'Creating...' : 'Start Chat'}</button>
             </div>
           </div>
         </div>
       )}
 
-      {/* KEEP YOUR EXISTING MODALS HERE (Story Viewer, Context Menu, Clip Modal, Save Modal) */}
-      {activeStory && ( <div></div> /* ... */ )}
-      {contextMenu && ( <div></div> /* ... */ )}
-      {clipModalOpen && ( <div></div> /* ... */ )}
-      {saveModalOpen && ( <div></div> /* ... */ )}
+      {contextMenu && (
+        <div className={styles.contextMenu} style={{ top: contextMenu.y, left: contextMenu.x }}>
+          <button className={styles.contextMenuItem} onClick={() => openClipMenu(contextMenu.message!.video_id!)}>✂️ Clip & Comment</button>
+          <button className={styles.contextMenuItem} onClick={() => openSaveModal(contextMenu.message!)}>💾 Save to My Library</button>
+        </div>
+      )}
+      
+      {clipModalOpen && (
+        <div className={styles.modalOverlay}>
+          <div className={styles.modalContent}>
+            <h2 className={styles.modalTitle}>✂️ Clip & Comment</h2>
+            <div className={styles.timeInputs}>
+              <div className={styles.timeField}><label>Start Time (M:SS)</label><input type="text" value={clipStart} onChange={(e) => setClipStart(e.target.value)} className={styles.timeInput} placeholder="0:00" /></div>
+              <div className={styles.timeField}><label>End Time (M:SS)</label><input type="text" value={clipEnd} onChange={(e) => setClipEnd(e.target.value)} className={styles.timeInput} placeholder="0:30" /></div>
+            </div>
+            <div style={{ marginBottom: '20px' }}><label style={{ display: 'block', fontSize: '0.75rem', color: '#a3a3a3', marginBottom: '4px' }}>Your Comment</label><input type="text" value={clipComment} onChange={(e) => setClipComment(e.target.value)} className={styles.timeInput} style={{ textAlign: 'left', fontFamily: 'inherit' }} placeholder="Bro check this part..." /></div>
+            <div className={styles.modalButtons}><button onClick={() => setClipModalOpen(false)} className={styles.cancelBtn}>Cancel</button><button onClick={submitClip} className={styles.confirmBtn}>Send Clip</button></div>
+          </div>
+        </div>
+      )}
+
+      {saveModalOpen && (
+        <div className={styles.modalOverlay}>
+          <div className={styles.modalContent}>
+            <h2 className={styles.modalTitle}>💾 Save to Library</h2>
+            <div style={{ marginBottom: '20px' }}><input type="text" value={saveComment} onChange={(e) => setSaveComment(e.target.value)} className={styles.timeInput} style={{ textAlign: 'left', fontFamily: 'inherit', width: '100%' }} placeholder="e.g., Great tutorial..." autoFocus /></div>
+            <div style={{ marginBottom: '20px' }}>
+              <label style={{ display: 'block', fontSize: '0.75rem', color: '#a3a3a3', marginBottom: '8px' }}>Assign to Section</label>
+              <select value={saveSectionId} onChange={(e) => setSaveSectionId(e.target.value)} className={styles.timeInput} style={{ textAlign: 'left', fontFamily: 'inherit', width: '100%', cursor: 'pointer' }}>
+                <option value="">-- Uncategorized --</option>
+                {mySections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </div>
+            <div className={styles.modalButtons}><button onClick={() => setSaveModalOpen(false)} className={styles.cancelBtn}>Cancel</button><button onClick={confirmSaveToLibrary} className={styles.confirmBtn}>Save Note</button></div>
+          </div>
+        </div>
+      )}
+
+      {activeStory && (
+        <div className={styles.modalOverlay} onClick={() => setActiveStory(null)} style={{ padding: 0 }}>
+          <div className={styles.storyViewerContainer} onClick={(e) => e.stopPropagation()}>
+            {activeStory.image_url.match(/\.(mp4|webm|ogg)$/i) ? <video src={activeStory.image_url} className={styles.storyImage} autoPlay loop controls playsInline /> : <img src={activeStory.image_url} className={styles.storyImage} />}
+            <div className={styles.storyHeader}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <img src={activeStory.profiles?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeStory.user_id}`} style={{ width: '32px', height: '32px', borderRadius: '50%' }} />
+                <span style={{ color: 'white', fontWeight: 'bold', textShadow: '0 1px 3px rgba(0,0,0,0.8)' }}>{activeStory.profiles?.username}</span>
+              </div>
+              <button onClick={() => setActiveStory(null)} className={styles.closeStoryBtn}>✕</button>
+            </div>
+            <div className={styles.storyLikeWrapper}><button onClick={toggleLike} className={styles.likeBtn}>{hasLiked ? '❤️' : '🤍'} {activeStoryLikes > 0 && activeStoryLikes}</button></div>
+            <div className={styles.storyCommentSection}>
+              <div className={styles.storyCommentList}>
+                {storyComments.map(comment => (
+                  <div key={comment.id} className={styles.storyCommentItem}>
+                    <img src={comment.profiles?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${comment.user_id}`} style={{ width: '24px', height: '24px', borderRadius: '50%' }} />
+                    <div><span className={styles.storyCommentName}>{comment.profiles?.username}</span><p className={styles.storyCommentText}>{comment.content}</p></div>
+                  </div>
+                ))}
+              </div>
+              <div className={styles.storyCommentInputWrapper}>
+                <input type="text" placeholder="Reply to story..." value={newStoryComment} onChange={(e) => setNewStoryComment(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submitStoryComment()} className={styles.storyCommentInput} />
+                <button onClick={submitStoryComment} className={styles.storyCommentSend}>Send</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

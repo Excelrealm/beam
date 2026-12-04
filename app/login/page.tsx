@@ -3,15 +3,13 @@
 
 import { createClient } from '@/lib/supabase/client';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, Suspense } from 'react';
+import { useEffect, Suspense, useState } from 'react';
 import styles from './login.module.css';
 
-const supabase = createClient();
-
 function LoginContent() {
+  const [supabase] = useState(() => createClient());
   const router = useRouter();
   const searchParams = useSearchParams();
-  // Remember where the user was trying to go (e.g., /invite/1234)
   const next = searchParams.get('next') || '/';
 
   useEffect(() => {
@@ -20,13 +18,12 @@ function LoginContent() {
       if (session) router.push(next);
     };
     checkUser();
-  }, [router, next]);
+  }, [router, next, supabase]);
 
   const handleLogin = async () => {
     await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        // Pass the 'next' destination so they return to the invite link after login
         redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
       },
     });

@@ -32,13 +32,12 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* app/login/login.module.css */
 .logo {
   font-size: 3rem;
   font-weight: 800;
   background: linear-gradient(to right, #60a5fa, #a78bfa);
   -webkit-background-clip: text;
-  background-clip: text; /* <-- ADD THIS LINE */
+  background-clip: text;
   -webkit-text-fill-color: transparent;
   margin-bottom: 0.5rem;
   letter-spacing: -0.05em;
@@ -72,4 +71,10 @@
   background: #f4f4f5;
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(255,255,255,0.1);
+}
+
+@media (max-width: 480px) {
+  .container { padding: 0.5rem; }
+  .card { padding: 1.5rem; border-radius: 16px; }
+  .logo { font-size: 2.5rem; }
 }
