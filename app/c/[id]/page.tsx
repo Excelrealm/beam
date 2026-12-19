@@ -7,7 +7,7 @@ function formatTime(seconds: number) {
   const s = seconds % 60;
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
-
+export const instant = false;
 export async function generateMetadata({
   params,
 }: {
