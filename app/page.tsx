@@ -121,6 +121,7 @@ export default function ChatPage() {
   const [newMessage, setNewMessage] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const lastConvIdRef = useRef<number | string | null>(null);
 
   const [mySections, setMySections] = useState<any[]>([]);
   const [saveSectionId, setSaveSectionId] = useState('');
@@ -145,23 +146,73 @@ export default function ChatPage() {
     };
   }, [contextMenu]);
 
+  const fetchConversations = useCallback(async () => {
+    if (!user) return;
+    const { data, error } = await supabase
+      .from('conversations')
+      .select(`id, name, is_group, invite_code, created_at, conversation_participants (user_id, profiles (id, username, avatar_url))`)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.error("Error fetching conversations:", error);
+      return;
+    }
+
+    if (data) {
+      const formattedConvs: Conversation[] = data.map((c: any) => ({
+        id: c.id,
+        name: c.name,
+        is_group: c.is_group,
+        invite_code: c.invite_code,
+        participants: c.conversation_participants.map((p: any) => p.profiles).filter(Boolean),
+      }));
+
+      setConversations(formattedConvs);
+
+      setActiveConv(prev => {
+        if (prev) {
+          const updated = formattedConvs.find(c => c.id === prev.id);
+          return updated || prev;
+        }
+        return formattedConvs.length > 0 ? formattedConvs[0] : null;
+      });
+    }
+  }, [user]);
+
+  const fetchStories = useCallback(async () => {
+    if (!user) return;
+    const { data } = await supabase
+      .from('stories')
+      .select('*, profiles:profiles!stories_user_id_fkey(username, avatar_url)')
+      .order('created_at', { ascending: false });
+    if (data) setStories(data as any);
+  }, [user]);
+
   useEffect(() => {
     const getUser = async () => {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) router.push('/login');
-      else {
-        setUser(session.user);
-        const { data: profile } = await supabase.from('profiles').select('*').eq('id', session.user.id).single();
-        if (profile) setMyProfile(profile);
-        const { data: sections } = await supabase.from('library_sections').select('*').order('name');
-        if (sections) setMySections(sections);
-        setIsLoading(false);
+      if (!session) {
+        router.push('/login');
+        return;
       }
+      setUser(session.user);
+      setIsLoading(false);
+
+      supabase
+        .from('profiles')
+        .select('id, username, avatar_url')
+        .eq('id', session.user.id)
+        .single()
+        .then(({ data }) => {
+          if (data) setMyProfile(data);
+        });
     };
     getUser();
   }, [router]);
 
-  // Global presence
+  useEffect(() => { if (user) fetchConversations(); }, [user, fetchConversations]);
+  useEffect(() => { if (user) fetchStories(); }, [user, fetchStories]);
+
   useEffect(() => {
     if (!user || !myProfile) return;
     const channel = supabase.channel('global_presence', { config: { presence: { key: user.id } } });
@@ -185,7 +236,6 @@ export default function ChatPage() {
     return () => { supabase.removeChannel(channel); };
   }, [user, myProfile]);
 
-  // Realtime profile updates
   useEffect(() => {
     if (!user) return;
 
@@ -283,74 +333,31 @@ export default function ChatPage() {
     return () => { supabase.removeChannel(channel); };
   }, [user]);
 
-  const fetchConversations = async () => {
-    if (!user) return;
-    const { data, error } = await supabase
-      .from('conversations')
-      .select(`id, name, is_group, invite_code, created_at, conversation_participants (user_id, profiles (*))`)
-      .order('created_at', { ascending: false });
-    if (error) console.error("Error fetching conversations:", JSON.stringify(error, null, 2));
-    if (data) {
-      const formattedConvs = data.map((c: any) => ({
-        id: c.id,
-        name: c.name,
-        is_group: c.is_group,
-        invite_code: c.invite_code,
-        participants: c.conversation_participants.map((p: any) => p.profiles),
-      }));
-      setConversations(formattedConvs);
-      if (!activeConv && formattedConvs.length > 0) setActiveConv(formattedConvs[0]);
-      else if (activeConv) {
-        const updatedActive = formattedConvs.find((c: any) => c.id === activeConv.id);
-        if (updatedActive) setActiveConv(updatedActive);
-      }
-    }
-  };
-
-  useEffect(() => { fetchConversations(); }, [user]);
-
-  const fetchStories = async () => {
-    const { data } = await supabase
-      .from('stories')
-      .select('*, profiles:profiles!stories_user_id_fkey(username, avatar_url)')
-      .order('created_at', { ascending: false });
-    if (data) setStories(data as any);
-  };
-  useEffect(() => { fetchStories(); }, []);
-
-  // Refetch on tab focus/visibility
-  useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState !== 'visible' || !user) return;
-      fetchConversations();
-      fetchStories();
-      supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', user.id)
-        .single()
-        .then(({ data }) => {
-          if (data) setMyProfile(data);
-        });
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [user]);
-
-  // Messages fetch + realtime (dependency on conv id, not whole object)
   useEffect(() => {
     if (!activeConv || !user) return;
     const convId = activeConv.id;
 
-    setMessages([]);
+    if (lastConvIdRef.current !== convId) {
+      setMessages([]);
+      lastConvIdRef.current = convId;
+    }
+
+    let cancelled = false;
 
     const fetchMessages = async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('messages')
         .select('*')
         .eq('conversation_id', convId)
         .order('created_at', { ascending: true });
-      if (data) setMessages(data);
+
+      if (error) {
+        console.error('Failed to load messages:', error);
+        return;
+      }
+      if (!cancelled && lastConvIdRef.current === convId && data) {
+        setMessages(data);
+      }
     };
     fetchMessages();
 
@@ -369,45 +376,83 @@ export default function ChatPage() {
       )
       .subscribe();
 
-    return () => { supabase.removeChannel(subscription); };
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(subscription);
+    };
   }, [activeConv?.id, user]);
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || !user) return;
+      fetchConversations();
+      fetchStories();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [user, fetchConversations, fetchStories]);
+
   const openNewChatModal = async () => {
     setNewChatModalOpen(true);
     if (!user) return;
-    const { data } = await supabase.from('profiles').select('*').neq('id', user.id);
+    const { data } = await supabase
+      .from('profiles')
+      .select('id, username, avatar_url')
+      .neq('id', user.id);
     if (data) setAllUsers(data);
   };
 
   const handleCreateChat = async () => {
     if (selectedUsers.length === 0) return;
+
+    if (selectedUsers.length === 1) {
+      const targetId = selectedUsers[0];
+      const existing = conversations.find(c =>
+        !c.is_group && c.participants.some(p => p.id === targetId)
+      );
+      if (existing) {
+        setActiveConv(existing);
+        setNewChatModalOpen(false);
+        setSelectedUsers([]);
+        setGroupName('');
+        setIsMobileChatOpen(true);
+        return;
+      }
+    }
+
     setIsCreatingChat(true);
     const { data, error } = await supabase.rpc('create_conversation', {
       participant_ids: selectedUsers,
       group_name: selectedUsers.length > 1 ? groupName || 'New Group' : null,
     });
+
     if (error) {
       alert("Error creating chat: " + error.message);
       setIsCreatingChat(false);
-    } else if (data) {
+      return;
+    }
+
+    if (data) {
       setNewChatModalOpen(false);
       setSelectedUsers([]);
       setGroupName('');
       await fetchConversations();
+
       const { data: newConv } = await supabase
         .from('conversations')
-        .select('*, conversation_participants(profiles(*))')
+        .select('*, conversation_participants(profiles(id, username, avatar_url))')
         .eq('id', data)
         .single();
+
       if (newConv) {
         setActiveConv({
           id: newConv.id,
           name: newConv.name,
           is_group: newConv.is_group,
           invite_code: newConv.invite_code,
-          participants: newConv.conversation_participants.map((p: any) => p.profiles),
+          participants: newConv.conversation_participants.map((p: any) => p.profiles).filter(Boolean),
         });
         setIsMobileChatOpen(true);
       }
@@ -478,11 +523,13 @@ export default function ChatPage() {
         .eq('story_id', activeStory.id)
         .order('created_at', { ascending: true });
       if (comments) setStoryComments(comments as any);
+
       const { count } = await supabase
         .from('story_likes')
         .select('*', { count: 'exact', head: true })
         .eq('story_id', activeStory.id);
       setActiveStoryLikes(count || 0);
+
       const { data: myLike } = await supabase
         .from('story_likes')
         .select('*')
@@ -570,13 +617,26 @@ export default function ChatPage() {
       alert("End time must be greater than start time (use M:SS).");
       return;
     }
+
     const content = clipComment.trim() || null;
     const convId = activeConv.id;
 
     setClipModalOpen(false);
     setClipComment('');
 
-    const { data, error } = await supabase
+    const tempId = `temp-clip-${Date.now()}`;
+    const tempMsg: Message = {
+      id: tempId,
+      content,
+      video_id: activeVideoId,
+      clip_start: startSec,
+      clip_end: endSec,
+      user_id: user.id,
+      conversation_id: convId,
+    };
+    setMessages(prev => [...prev, tempMsg]);
+
+    const { error } = await supabase
       .from('messages')
       .insert({
         content,
@@ -585,30 +645,39 @@ export default function ChatPage() {
         clip_end: endSec,
         user_id: user.id,
         conversation_id: convId,
-      })
-      .select()
-      .single();
+      });
 
     if (error) {
       console.error('Clip insert error:', error);
       alert(`Failed to send clip: ${error.message}`);
+      setMessages(prev => prev.filter(m => m.id !== tempId));
       return;
     }
 
-    if (data) {
-      setMessages(prev =>
-        prev.some(m => String(m.id) === String(data.id)) ? prev : [...prev, data]
-      );
-      showToast('Clip sent!');
+    const { data: fresh, error: fetchErr } = await supabase
+      .from('messages')
+      .select('*')
+      .eq('conversation_id', convId)
+      .order('created_at', { ascending: true });
+
+    if (fetchErr) {
+      console.error('Clip refetch error:', fetchErr);
+    } else if (fresh && lastConvIdRef.current === convId) {
+      setMessages(fresh);
     }
+
+    showToast('Clip sent!');
   };
 
-  const openSaveModal = (msg: Message) => {
+  const openSaveModal = async (msg: Message) => {
     setActiveSaveMessage(msg);
     setSaveComment('');
     setSaveSectionId('');
     setSaveModalOpen(true);
     setContextMenu(null);
+
+    const { data } = await supabase.from('library_sections').select('*').order('name');
+    if (data) setMySections(data);
   };
 
   const confirmSaveToLibrary = async () => {
@@ -630,10 +699,10 @@ export default function ChatPage() {
     setSaveModalOpen(false);
   };
 
-  const openClipMenu = (videoId: string) => {
+  const openClipMenu = (videoId: string, start?: number | null, end?: number | null) => {
     setActiveVideoId(videoId);
-    setClipStart('0:00');
-    setClipEnd('0:30');
+    setClipStart(start !== null && start !== undefined ? formatTime(start) : '0:00');
+    setClipEnd(end !== null && end !== undefined ? formatTime(end) : '0:30');
     setClipComment('');
     setClipModalOpen(true);
     setContextMenu(null);
@@ -659,18 +728,17 @@ export default function ChatPage() {
 
   if (isLoading) return <div className={styles.loadingScreen}>Loading Beam...</div>;
 
+  const activeOther = activeConv?.participants.filter(Boolean).find(p => p.id !== user.id);
   const activeConvName = activeConv?.is_group
     ? activeConv.name
-    : activeConv?.participants.find(p => p.id !== user.id)?.username || 'Unknown User';
+    : activeOther?.username || 'Unknown User';
   const activeConvAvatar = activeConv?.is_group
     ? null
-    : activeConv?.participants.find(p => p.id !== user.id)?.avatar_url ||
-      `https://api.dicebear.com/7.x/bottts/svg?seed=${activeConv?.participants.find(p => p.id !== user.id)?.id}`;
+    : activeOther?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeOther?.id}`;
 
   return (
     <div className={styles.layout}>
 
-      {/* SIDEBAR */}
       <aside className={`${styles.sidebar} ${isSidebarCollapsed ? styles.sidebarCollapsed : ''} ${isMobileChatOpen ? styles.mobileHidden : ''}`}>
         <div className={styles.sidebarTop}>
           <div className={styles.brand}><span>⚡</span> Beam</div>
@@ -727,7 +795,7 @@ export default function ChatPage() {
           <div className={styles.convList}>
             {conversations.map(conv => {
               const isDm = !conv.is_group;
-              const otherUser = conv.participants.find(p => p.id !== user.id);
+              const otherUser = conv.participants.filter(Boolean).find(p => p.id !== user.id);
               const displayName = isDm ? otherUser?.username : conv.name;
               const displayAvatar = isDm
                 ? otherUser?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${otherUser?.id}`
@@ -758,7 +826,6 @@ export default function ChatPage() {
         </div>
       </aside>
 
-      {/* MAIN CHAT */}
       <main className={`${styles.mainArea} ${!isMobileChatOpen ? styles.mobileHidden : ''}`}>
         <header className={styles.header}>
           <button
@@ -811,9 +878,9 @@ export default function ChatPage() {
                 {!isMe && activeConv?.is_group && <span className={styles.senderName}>{sender?.username || 'User'}</span>}
                 <div className={`${styles.bubble} ${isMe ? styles.bubbleMe : styles.bubbleOther} ${msg.video_id ? styles.bubbleVideo : ''}`}>
                   {msg.video_id && (
-                    <div className={styles.videoContainer}>
-                      <YouTubePlayer videoId={msg.video_id} start={msg.clip_start} end={msg.clip_end} />
-                      {!isClip && (
+                    <>
+                      <div className={styles.videoContainer}>
+                        <YouTubePlayer videoId={msg.video_id} start={msg.clip_start} end={msg.clip_end} />
                         <button
                           type="button"
                           className={styles.menuTrigger}
@@ -826,8 +893,30 @@ export default function ChatPage() {
                         >
                           ⋮
                         </button>
-                      )}
-                    </div>
+                      </div>
+                      <div className={styles.videoActions}>
+                        <button
+                          type="button"
+                          className={styles.actionBtn}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openClipMenu(msg.video_id!, msg.clip_start, msg.clip_end);
+                          }}
+                        >
+                          ✂️ Clip & Comment
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.actionBtn}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openSaveModal(msg);
+                          }}
+                        >
+                          💾 Save to Library
+                        </button>
+                      </div>
+                    </>
                   )}
                   {msg.content && (
                     <div className={msg.video_id ? styles.videoCaption : styles.textContent}>
@@ -867,7 +956,6 @@ export default function ChatPage() {
         )}
       </main>
 
-      {/* MODALS */}
       {newChatModalOpen && (
         <div className={styles.modalOverlay}>
           <div className={styles.modalContent}>
@@ -933,7 +1021,7 @@ export default function ChatPage() {
           <button
             type="button"
             className={styles.contextMenuItem}
-            onClick={() => openClipMenu(contextMenu.message!.video_id!)}
+            onClick={() => openClipMenu(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end)}
           >
             ✂️ Clip & Comment
           </button>

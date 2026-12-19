@@ -686,3 +686,36 @@
   .timeInputs { grid-template-columns: 1fr; }
   .storyViewerContainer { width: 100%; height: 100%; border-radius: 0; }
 }
+
+.menuTrigger {
+  z-index: 10;
+}
+
+.videoActions {
+  display: flex;
+  gap: 8px;
+  padding: 8px 4px 2px;
+  flex-wrap: wrap;
+}
+
+.actionBtn {
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  color: #93c5fd;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+  white-space: nowrap;
+}
+
+.actionBtn:hover {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: #60a5fa;
+}
+
+@media (pointer: coarse) {
+  .actionBtn { padding: 8px 12px; font-size: 0.8rem; }
+}
