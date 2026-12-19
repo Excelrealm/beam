@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import YouTubePlayer from '@/components/YouTubePlayer';
+import ClipRangeSlider from '@/components/ClipRangeSlider';
 import { useRouter } from 'next/navigation';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import styles from './page.module.css';
@@ -134,6 +135,7 @@ export default function ChatPage() {
   const [composeStart, setComposeStart] = useState('');
   const [composeEnd, setComposeEnd] = useState('');
   const [previewCurrentTime, setPreviewCurrentTime] = useState(0);
+  const [previewDuration, setPreviewDuration] = useState(0);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const lastConvIdRef = useRef<number | string | null>(null);
@@ -149,16 +151,23 @@ export default function ChatPage() {
   const [clipComment, setClipComment] = useState('');
   const [clipSectionId, setClipSectionId] = useState('');
   const [clipCurrentTime, setClipCurrentTime] = useState(0);
+  const [clipDuration, setClipDuration] = useState(0);
 
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; message: Message | null } | null>(null);
 
-  // Metadata hooks (unconditional)
   const previewVideoId = getYouTubeId(videoUrl.trim());
   const previewMeta = useVideoMeta(previewVideoId);
   const clipMeta = useVideoMeta(clipVideoId);
 
-  useEffect(() => { setPreviewCurrentTime(0); }, [previewVideoId]);
-  useEffect(() => { setClipCurrentTime(0); }, [clipVideoId]);
+  useEffect(() => {
+    setPreviewCurrentTime(0);
+    setPreviewDuration(0);
+  }, [previewVideoId]);
+
+  useEffect(() => {
+    setClipCurrentTime(0);
+    setClipDuration(0);
+  }, [clipVideoId]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -171,38 +180,63 @@ export default function ChatPage() {
     };
   }, [contextMenu]);
 
-  const fetchConversations = useCallback(async () => {
-    if (!user) return;
-    const { data, error } = await supabase
-      .from('conversations')
-      .select(`id, name, is_group, invite_code, created_at, conversation_participants (user_id, profiles (id, username, avatar_url))`)
-      .order('created_at', { ascending: false });
+ const fetchConversations = useCallback(async () => {
+  if (!user) return;
+  const { data, error } = await supabase
+    .from('conversations')
+    .select(`id, name, is_group, invite_code, created_at, conversation_participants (user_id, profiles (id, username, avatar_url))`)
+    .order('created_at', { ascending: false });
 
-    if (error) {
-      console.error("Error fetching conversations:", error);
-      return;
-    }
+  if (error) {
+    console.error("Error fetching conversations:", error);
+    return;
+  }
 
-    if (data) {
-      const formattedConvs: Conversation[] = data.map((c: any) => ({
-        id: c.id,
-        name: c.name,
-        is_group: c.is_group,
-        invite_code: c.invite_code,
-        participants: c.conversation_participants.map((p: any) => p.profiles).filter(Boolean),
-      }));
+  if (data) {
+    const formattedConvs: Conversation[] = data.map((c: any) => ({
+      id: c.id,
+      name: c.name,
+      is_group: c.is_group,
+      invite_code: c.invite_code,
+      participants: c.conversation_participants.map((p: any) => p.profiles).filter(Boolean),
+    }));
 
-      setConversations(formattedConvs);
+    setConversations(formattedConvs);
 
-      setActiveConv(prev => {
-        if (prev) {
-          const updated = formattedConvs.find(c => c.id === prev.id);
-          return updated || prev;
+    // Check ?conv= param (set by /invite/[code] after joining)
+    let targetConvId: number | null = null;
+    if (typeof window !== 'undefined') {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const convStr = params.get('conv');
+        if (convStr) {
+          const parsed = Number(convStr);
+          if (Number.isFinite(parsed)) targetConvId = parsed;
         }
-        return formattedConvs.length > 0 ? formattedConvs[0] : null;
-      });
+      } catch { /* ignore */ }
     }
-  }, [user]);
+
+    if (targetConvId) {
+      const target = formattedConvs.find(c => c.id === targetConvId);
+      if (target) {
+        setActiveConv(target);
+        // Clear the ?conv= param so future tab-focus refetches don't reselect it
+        try {
+          window.history.replaceState({}, '', window.location.pathname);
+        } catch { /* ignore */ }
+        return;
+      }
+    }
+
+    setActiveConv(prev => {
+      if (prev) {
+        const updated = formattedConvs.find(c => c.id === prev.id);
+        return updated || prev;
+      }
+      return formattedConvs.length > 0 ? formattedConvs[0] : null;
+    });
+  }
+}, [user]);
 
   const fetchStories = useCallback(async () => {
     if (!user) return;
@@ -933,8 +967,18 @@ export default function ChatPage() {
                       start={previewStartSec}
                       end={previewEndSec}
                       onTimeUpdate={setPreviewCurrentTime}
+                      onDurationChange={setPreviewDuration}
                     />
                   </div>
+
+                  <ClipRangeSlider
+                    duration={previewDuration}
+                    start={Number.isFinite(parseTime(composeStart)) ? parseTime(composeStart) : 0}
+                    end={Number.isFinite(parseTime(composeEnd)) ? parseTime(composeEnd) : 30}
+                    currentTime={previewCurrentTime}
+                    onChangeStart={(sec) => setComposeStart(formatTime(sec))}
+                    onChangeEnd={(sec) => setComposeEnd(formatTime(sec))}
+                  />
 
                   <div className={styles.composeClipRow}>
                     <div className={styles.composeTimeField}>
@@ -1049,8 +1093,18 @@ export default function ChatPage() {
                 start={Number.isFinite(parseTime(clipStart)) ? parseTime(clipStart) : null}
                 end={Number.isFinite(parseTime(clipEnd)) ? parseTime(clipEnd) : null}
                 onTimeUpdate={setClipCurrentTime}
+                onDurationChange={setClipDuration}
               />
             </div>
+
+            <ClipRangeSlider
+              duration={clipDuration}
+              start={Number.isFinite(parseTime(clipStart)) ? parseTime(clipStart) : 0}
+              end={Number.isFinite(parseTime(clipEnd)) ? parseTime(clipEnd) : 30}
+              currentTime={clipCurrentTime}
+              onChangeStart={(sec) => setClipStart(formatTime(sec))}
+              onChangeEnd={(sec) => setClipEnd(formatTime(sec))}
+            />
 
             <div className={styles.timeInputs}>
               <div className={styles.timeField}>

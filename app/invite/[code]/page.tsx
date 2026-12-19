@@ -25,18 +25,31 @@ function InviteContent() {
       if (!code) return;
 
       if (code.length > 20) {
-        const { error } = await supabase.rpc('create_conversation', { participant_ids: [code], group_name: null });
-        if (error) setStatus(`Failed: ${error.message}`);
-        else {
+        // User ID → create (or reuse) a 1:1 conversation
+        const { data: convId, error } = await supabase.rpc('create_conversation', {
+          participant_ids: [code],
+          group_name: null,
+        });
+
+        if (error) {
+          setStatus(`Failed: ${error.message}`);
+        } else {
           setStatus('Chat created! Redirecting...');
-          setTimeout(() => router.push('/'), 1500);
+          const dest = convId ? `/?conv=${convId}` : '/';
+          setTimeout(() => router.push(dest), 1000);
         }
       } else {
-        const { error } = await supabase.rpc('join_conversation_by_invite', { code });
-        if (error) setStatus(`Failed: ${error.message}`);
-        else {
+        // Invite code → join an existing group conversation
+        const { data: convId, error } = await supabase.rpc('join_conversation_by_invite', {
+          code,
+        });
+
+        if (error) {
+          setStatus(`Failed: ${error.message}`);
+        } else {
           setStatus('Joined! Redirecting...');
-          setTimeout(() => router.push('/'), 1500);
+          const dest = convId ? `/?conv=${convId}` : '/';
+          setTimeout(() => router.push(dest), 1000);
         }
       }
     };
@@ -55,7 +68,15 @@ function InviteContent() {
 
 export default function InvitePage() {
   return (
-    <Suspense fallback={<div className={styles.container}><div className={styles.card}><p className={styles.status}>Loading...</p></div></div>}>
+    <Suspense
+      fallback={
+        <div className={styles.container}>
+          <div className={styles.card}>
+            <p className={styles.status}>Loading...</p>
+          </div>
+        </div>
+      }
+    >
       <InviteContent />
     </Suspense>
   );

@@ -13,6 +13,7 @@ interface YouTubePlayerProps {
   title?: string | null;
   channel?: string | null;
   onTimeUpdate?: (seconds: number) => void;
+  onDurationChange?: (seconds: number) => void;
   onReady?: () => void;
 }
 
@@ -27,7 +28,6 @@ let ytApiPromise: Promise<any> | null = null;
 
 function loadYouTubeApi(): Promise<any> {
   if (typeof window === 'undefined') return Promise.reject(new Error('SSR'));
-
   if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
   if (ytApiPromise) return ytApiPromise;
 
@@ -61,6 +61,7 @@ export default function YouTubePlayer({
   title,
   channel,
   onTimeUpdate,
+  onDurationChange,
   onReady,
 }: YouTubePlayerProps) {
   const [playing, setPlaying] = useState(false);
@@ -80,12 +81,14 @@ export default function YouTubePlayer({
   const endRef = useRef(end);
   const stopAtEndRef = useRef(stopAtEnd);
   const onTimeUpdateRef = useRef(onTimeUpdate);
+  const onDurationChangeRef = useRef(onDurationChange);
   const onReadyRef = useRef(onReady);
 
   useEffect(() => { startRef.current = start; }, [start]);
   useEffect(() => { endRef.current = end; }, [end]);
   useEffect(() => { stopAtEndRef.current = stopAtEnd; }, [stopAtEnd]);
   useEffect(() => { onTimeUpdateRef.current = onTimeUpdate; }, [onTimeUpdate]);
+  useEffect(() => { onDurationChangeRef.current = onDurationChange; }, [onDurationChange]);
   useEffect(() => { onReadyRef.current = onReady; }, [onReady]);
 
   useEffect(() => { setPlaying(false); }, [videoId]);
@@ -131,6 +134,12 @@ export default function YouTubePlayer({
           events: {
             onReady: (e: any) => {
               playerRef.current = e.target;
+              try {
+                const dur = e.target.getDuration?.();
+                if (typeof dur === 'number' && dur > 0) {
+                  onDurationChangeRef.current?.(dur);
+                }
+              } catch { /* ignore */ }
               try { e.target.playVideo(); } catch { /* ignore */ }
               onReadyRef.current?.();
             },
@@ -203,7 +212,6 @@ export default function YouTubePlayer({
         />
 
         {clipLabel && <div className={styles.clipPill}>{clipLabel}</div>}
-
         <div className={styles.playButton}>▶</div>
 
         {(titleText || channelText) && (

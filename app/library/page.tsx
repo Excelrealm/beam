@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import YouTubePlayer from '@/components/YouTubePlayer';
+import ClipRangeSlider from '@/components/ClipRangeSlider';
 import { useRouter } from 'next/navigation';
 import styles from './library.module.css';
 import { useVideoMeta } from '@/lib/video-meta';
@@ -58,11 +59,15 @@ export default function LibraryPage() {
   const [newSectionId, setNewSectionId] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [previewCurrentTime, setPreviewCurrentTime] = useState(0);
+  const [previewDuration, setPreviewDuration] = useState(0);
 
   const previewVideoId = getYouTubeId(newVideoUrl.trim());
   const previewMeta = useVideoMeta(previewVideoId);
 
-  useEffect(() => { setPreviewCurrentTime(0); }, [previewVideoId]);
+  useEffect(() => {
+    setPreviewCurrentTime(0);
+    setPreviewDuration(0);
+  }, [previewVideoId]);
 
   const fetchData = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -254,6 +259,7 @@ export default function LibraryPage() {
                 <YouTubePlayer
                   videoId={previewVideoId}
                   onTimeUpdate={setPreviewCurrentTime}
+                  onDurationChange={setPreviewDuration}
                 />
               </div>
             )}
@@ -262,6 +268,17 @@ export default function LibraryPage() {
               <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#f4f4f5' }}>
                 {previewMeta.title}
               </div>
+            )}
+
+            {previewVideoId && (
+              <ClipRangeSlider
+                duration={previewDuration}
+                start={Number.isFinite(parseTime(newStart)) ? parseTime(newStart) : 0}
+                end={Number.isFinite(parseTime(newEnd)) ? parseTime(newEnd) : 30}
+                currentTime={previewCurrentTime}
+                onChangeStart={(sec) => setNewStart(formatTime(sec))}
+                onChangeEnd={(sec) => setNewEnd(formatTime(sec))}
+              />
             )}
 
             <div className={styles.timeInputs}>
