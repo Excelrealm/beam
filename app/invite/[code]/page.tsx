@@ -1,4 +1,3 @@
-// app/invite/[code]/page.tsx
 'use client';
 
 import { useEffect, useState, Suspense } from 'react';
@@ -28,11 +27,17 @@ function InviteContent() {
       if (code.length > 20) {
         const { error } = await supabase.rpc('create_conversation', { participant_ids: [code], group_name: null });
         if (error) setStatus(`Failed: ${error.message}`);
-        else { setStatus('Chat created! Redirecting...'); setTimeout(() => router.push('/'), 1500); }
+        else {
+          setStatus('Chat created! Redirecting...');
+          setTimeout(() => router.push('/'), 1500);
+        }
       } else {
         const { error } = await supabase.rpc('join_conversation_by_invite', { code });
         if (error) setStatus(`Failed: ${error.message}`);
-        else { setStatus('Joined! Redirecting...'); setTimeout(() => router.push('/'), 1500); }
+        else {
+          setStatus('Joined! Redirecting...');
+          setTimeout(() => router.push('/'), 1500);
+        }
       }
     };
     joinChat();

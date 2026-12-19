@@ -1,4 +1,3 @@
-// components/YouTubePlayer.tsx
 'use client';
 
 import styles from './YouTubePlayer.module.css';

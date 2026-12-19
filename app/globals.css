@@ -91,7 +91,6 @@ iframe {
   max-width: 100%;
 }
 
-/* Thin scrollbars: Firefox + WebKit */
 * {
   scrollbar-width: thin;
   scrollbar-color: #3f3f46 transparent;
@@ -108,7 +107,6 @@ iframe {
   background: transparent;
 }
 
-/* Prevent iOS Safari auto-zoom on input focus (needs >= 16px on touch devices) */
 @media (pointer: coarse) {
   input,
   textarea,
