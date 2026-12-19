@@ -25,17 +25,26 @@ interface StoryComment { id: number; content: string; user_id: string; profiles:
 interface OnlineUser { user_id: string; username: string; }
 
 function formatTime(seconds: number) {
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+  if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
 function parseTime(timeStr: string) {
   const parts = timeStr.trim().split(':').map(Number);
   if (parts.some(Number.isNaN)) return NaN;
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
   if (parts.length === 2) return parts[0] * 60 + parts[1];
   if (parts.length === 1) return parts[0];
   return NaN;
+}
+
+function getYouTubeId(url: string): string | null {
+  const regExp = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
+  const match = url.match(regExp);
+  return (match && match[1]) ? match[1] : null;
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -118,21 +127,26 @@ export default function ChatPage() {
   const [activeStoryLikes, setActiveStoryLikes] = useState<number>(0);
   const [hasLiked, setHasLiked] = useState<boolean>(false);
 
+  // Compose
   const [newMessage, setNewMessage] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
+  const [composeStart, setComposeStart] = useState('');
+  const [composeEnd, setComposeEnd] = useState('');
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const lastConvIdRef = useRef<number | string | null>(null);
 
+  // Library sections (for clip/save modal)
   const [mySections, setMySections] = useState<any[]>([]);
-  const [saveSectionId, setSaveSectionId] = useState('');
+
+  // Unified Clip modal
   const [clipModalOpen, setClipModalOpen] = useState(false);
-  const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  const [clipVideoId, setClipVideoId] = useState<string | null>(null);
   const [clipStart, setClipStart] = useState('0:00');
   const [clipEnd, setClipEnd] = useState('0:30');
   const [clipComment, setClipComment] = useState('');
-  const [saveModalOpen, setSaveModalOpen] = useState(false);
-  const [activeSaveMessage, setActiveSaveMessage] = useState<Message | null>(null);
-  const [saveComment, setSaveComment] = useState('');
+  const [clipSectionId, setClipSectionId] = useState('');
+
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; message: Message | null } | null>(null);
 
   useEffect(() => {
@@ -205,6 +219,14 @@ export default function ChatPage() {
         .single()
         .then(({ data }) => {
           if (data) setMyProfile(data);
+        });
+
+      supabase
+        .from('library_sections')
+        .select('*')
+        .order('name')
+        .then(({ data }) => {
+          if (data) setMySections(data);
         });
     };
     getUser();
@@ -463,26 +485,53 @@ export default function ChatPage() {
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !activeConv) return;
-    let content = newMessage.trim();
-    let videoId = null;
+
+    const content = newMessage.trim();
+    let videoId: string | null = null;
+    let startSec: number | null = null;
+    let endSec: number | null = null;
+
     if (videoUrl.trim()) {
       videoId = getYouTubeId(videoUrl.trim());
-      if (!videoId) { alert("Invalid YouTube link!"); return; }
+      if (!videoId) {
+        alert("Invalid YouTube link!");
+        return;
+      }
+
+      const hasStart = composeStart.trim() !== '';
+      const hasEnd = composeEnd.trim() !== '';
+      if (hasStart !== hasEnd) {
+        alert('Provide both Start and End time, or leave both blank to send the full video.');
+        return;
+      }
+
+      if (hasStart && hasEnd) {
+        const ps = parseTime(composeStart);
+        const pe = parseTime(composeEnd);
+        if (!Number.isFinite(ps) || !Number.isFinite(pe) || pe <= ps) {
+          alert('Invalid clip times. End time must be greater than start time (use M:SS).');
+          return;
+        }
+        startSec = ps;
+        endSec = pe;
+      }
     }
+
     if (!content && !videoId) return;
 
-    const backupMessage = newMessage;
-    const backupVideo = videoUrl;
+    const backup = { newMessage, videoUrl, composeStart, composeEnd };
     setNewMessage('');
     setVideoUrl('');
+    setComposeStart('');
+    setComposeEnd('');
 
     const tempId = `temp-${Date.now()}`;
     const tempMsg: Message = {
       id: tempId,
       content: content || null,
       video_id: videoId,
-      clip_start: null,
-      clip_end: null,
+      clip_start: startSec,
+      clip_end: endSec,
       user_id: user.id,
       conversation_id: activeConv.id,
     };
@@ -493,6 +542,8 @@ export default function ChatPage() {
       .insert({
         content: content || null,
         video_id: videoId,
+        clip_start: startSec,
+        clip_end: endSec,
         user_id: user.id,
         conversation_id: activeConv.id,
       })
@@ -503,8 +554,10 @@ export default function ChatPage() {
       console.error(error);
       alert(`Failed to send: ${error.message}`);
       setMessages(prev => prev.filter(m => m.id !== tempId));
-      setNewMessage(backupMessage);
-      setVideoUrl(backupVideo);
+      setNewMessage(backup.newMessage);
+      setVideoUrl(backup.videoUrl);
+      setComposeStart(backup.composeStart);
+      setComposeEnd(backup.composeEnd);
     } else if (data) {
       setMessages(prev => {
         const withoutTemp = prev.filter(m => m.id !== tempId);
@@ -512,6 +565,56 @@ export default function ChatPage() {
         return exists ? withoutTemp : [...withoutTemp, data];
       });
     }
+  };
+
+  const saveComposeToLibrary = async () => {
+    if (!user) return;
+    const previewVideoId = getYouTubeId(videoUrl.trim());
+    if (!previewVideoId) {
+      alert('Paste a valid YouTube link first.');
+      return;
+    }
+
+    const hasStart = composeStart.trim() !== '';
+    const hasEnd = composeEnd.trim() !== '';
+    if (hasStart !== hasEnd) {
+      alert('Provide both Start and End time, or leave both blank to save the full video.');
+      return;
+    }
+
+    let startSec: number | null = null;
+    let endSec: number | null = null;
+
+    if (hasStart && hasEnd) {
+      const ps = parseTime(composeStart);
+      const pe = parseTime(composeEnd);
+      if (!Number.isFinite(ps) || !Number.isFinite(pe) || pe <= ps) {
+        alert('Invalid clip times. End time must be greater than start time (use M:SS).');
+        return;
+      }
+      startSec = ps;
+      endSec = pe;
+    }
+
+    const { error } = await supabase.from('saved_clips').insert({
+      user_id: user.id,
+      video_id: previewVideoId,
+      clip_start: startSec,
+      clip_end: endSec,
+      content: newMessage.trim() || null,
+      section_id: null,
+    });
+
+    if (error) {
+      alert(`Failed to save: ${error.message}`);
+      return;
+    }
+
+    showToast('Saved to library!');
+    setVideoUrl('');
+    setComposeStart('');
+    setComposeEnd('');
+    setNewMessage('');
   };
 
   useEffect(() => {
@@ -600,37 +703,47 @@ export default function ChatPage() {
     });
   };
 
-  const getYouTubeId = (url: string): string | null => {
-    const regExp = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
-    const match = url.match(regExp);
-    return (match && match[1]) ? match[1] : null;
+  const openClipModal = async (
+    videoId: string,
+    start?: number | null,
+    end?: number | null,
+    comment?: string | null
+  ) => {
+    setClipVideoId(videoId);
+    setClipStart(start !== null && start !== undefined ? formatTime(start) : '0:00');
+    setClipEnd(end !== null && end !== undefined ? formatTime(end) : '0:30');
+    setClipComment(comment || '');
+    setClipSectionId('');
+    setClipModalOpen(true);
+    setContextMenu(null);
+
+    const { data } = await supabase.from('library_sections').select('*').order('name');
+    if (data) setMySections(data);
   };
 
-  const submitClip = async () => {
-    if (!user || !activeVideoId || !activeConv) {
+  const sendClipFromModal = async () => {
+    if (!user || !clipVideoId || !activeConv) {
       alert('Unable to send clip: missing chat or video.');
       return;
     }
-    const startSec = parseTime(clipStart);
-    const endSec = parseTime(clipEnd);
-    if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) {
-      alert("End time must be greater than start time (use M:SS).");
+    const ps = parseTime(clipStart);
+    const pe = parseTime(clipEnd);
+    if (!Number.isFinite(ps) || !Number.isFinite(pe) || pe <= ps) {
+      alert('Invalid clip times. End time must be greater than start time (use M:SS).');
       return;
     }
 
     const content = clipComment.trim() || null;
     const convId = activeConv.id;
-
     setClipModalOpen(false);
-    setClipComment('');
 
     const tempId = `temp-clip-${Date.now()}`;
     const tempMsg: Message = {
       id: tempId,
       content,
-      video_id: activeVideoId,
-      clip_start: startSec,
-      clip_end: endSec,
+      video_id: clipVideoId,
+      clip_start: ps,
+      clip_end: pe,
       user_id: user.id,
       conversation_id: convId,
     };
@@ -640,9 +753,9 @@ export default function ChatPage() {
       .from('messages')
       .insert({
         content,
-        video_id: activeVideoId,
-        clip_start: startSec,
-        clip_end: endSec,
+        video_id: clipVideoId,
+        clip_start: ps,
+        clip_end: pe,
         user_id: user.id,
         conversation_id: convId,
       });
@@ -669,48 +782,38 @@ export default function ChatPage() {
     showToast('Clip sent!');
   };
 
-  const openSaveModal = async (msg: Message) => {
-    setActiveSaveMessage(msg);
-    setSaveComment('');
-    setSaveSectionId('');
-    setSaveModalOpen(true);
-    setContextMenu(null);
+  const saveClipFromModal = async () => {
+    if (!user || !clipVideoId) return;
+    const ps = parseTime(clipStart);
+    const pe = parseTime(clipEnd);
+    if (!Number.isFinite(ps) || !Number.isFinite(pe) || pe <= ps) {
+      alert('Invalid clip times. End time must be greater than start time (use M:SS).');
+      return;
+    }
 
-    const { data } = await supabase.from('library_sections').select('*').order('name');
-    if (data) setMySections(data);
-  };
+    const parsedSectionId = clipSectionId === '' ? null : parseInt(clipSectionId);
 
-  const confirmSaveToLibrary = async () => {
-    if (!user || !activeSaveMessage) return;
-    const parsedSectionId = saveSectionId === '' ? null : parseInt(saveSectionId);
     const { error } = await supabase.from('saved_clips').insert({
-      content: saveComment.trim() || null,
-      video_id: activeSaveMessage.video_id,
-      clip_start: activeSaveMessage.clip_start,
-      clip_end: activeSaveMessage.clip_end,
       user_id: user.id,
+      video_id: clipVideoId,
+      clip_start: ps,
+      clip_end: pe,
+      content: clipComment.trim() || null,
       section_id: parsedSectionId,
     });
+
     if (error) {
       alert(`Failed to save: ${error.message}`);
       return;
     }
-    showToast('Saved to library!');
-    setSaveModalOpen(false);
-  };
 
-  const openClipMenu = (videoId: string, start?: number | null, end?: number | null) => {
-    setActiveVideoId(videoId);
-    setClipStart(start !== null && start !== undefined ? formatTime(start) : '0:00');
-    setClipEnd(end !== null && end !== undefined ? formatTime(end) : '0:30');
-    setClipComment('');
-    setClipModalOpen(true);
-    setContextMenu(null);
+    showToast('Saved to library!');
+    setClipModalOpen(false);
   };
 
   const openContextMenu = (x: number, y: number, message: Message) => {
-    const menuWidth = 210;
-    const menuHeight = 96;
+    const menuWidth = 230;
+    const menuHeight = 110;
     const safeX = Math.min(x, window.innerWidth - menuWidth - 12);
     const safeY = Math.min(y, window.innerHeight - menuHeight - 12);
     setContextMenu({ x: Math.max(8, safeX), y: Math.max(8, safeY), message });
@@ -735,6 +838,15 @@ export default function ChatPage() {
   const activeConvAvatar = activeConv?.is_group
     ? null
     : activeOther?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeOther?.id}`;
+
+  const previewVideoId = getYouTubeId(videoUrl.trim());
+  const previewStartSec = composeStart.trim() !== '' && Number.isFinite(parseTime(composeStart))
+    ? parseTime(composeStart)
+    : null;
+  const previewEndSec = composeEnd.trim() !== '' && Number.isFinite(parseTime(composeEnd))
+    ? parseTime(composeEnd)
+    : null;
+  const isComposingClip = previewVideoId && (composeStart.trim() !== '' || composeEnd.trim() !== '');
 
   return (
     <div className={styles.layout}>
@@ -900,7 +1012,7 @@ export default function ChatPage() {
                           className={styles.actionBtn}
                           onClick={(e) => {
                             e.stopPropagation();
-                            openClipMenu(msg.video_id!, msg.clip_start, msg.clip_end);
+                            openClipModal(msg.video_id!, msg.clip_start, msg.clip_end, msg.content);
                           }}
                         >
                           ✂️ Clip & Comment
@@ -910,7 +1022,7 @@ export default function ChatPage() {
                           className={styles.actionBtn}
                           onClick={(e) => {
                             e.stopPropagation();
-                            openSaveModal(msg);
+                            openClipModal(msg.video_id!, msg.clip_start, msg.clip_end, msg.content);
                           }}
                         >
                           💾 Save to Library
@@ -941,6 +1053,61 @@ export default function ChatPage() {
                 onChange={(e) => setVideoUrl(e.target.value)}
                 className={styles.videoInputField}
               />
+
+              {previewVideoId && (
+                <div className={styles.composePreview}>
+                  <div className={styles.composePreviewTop}>
+                    <span className={styles.composePreviewLabel}>Preview — clip before sending</span>
+                    <button
+                      type="button"
+                      className={styles.clearComposeBtn}
+                      onClick={() => { setVideoUrl(''); setComposeStart(''); setComposeEnd(''); }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+
+                  <div className={styles.composeVideoWrap}>
+                    <YouTubePlayer
+                      videoId={previewVideoId}
+                      start={previewStartSec}
+                      end={previewEndSec}
+                    />
+                  </div>
+
+                  <div className={styles.composeClipRow}>
+                    <input
+                      type="text"
+                      placeholder="Start (optional, e.g. 0:30)"
+                      value={composeStart}
+                      onChange={(e) => setComposeStart(e.target.value)}
+                      className={styles.timeInput}
+                    />
+                    <input
+                      type="text"
+                      placeholder="End (optional, e.g. 1:15)"
+                      value={composeEnd}
+                      onChange={(e) => setComposeEnd(e.target.value)}
+                      className={styles.timeInput}
+                    />
+                  </div>
+
+                  <p className={styles.composeHint}>
+                    Leave times blank to send the full video, or set Start/End to send a clip.
+                  </p>
+
+                  <div className={styles.composeActions}>
+                    <button
+                      type="button"
+                      className={styles.actionBtn}
+                      onClick={saveComposeToLibrary}
+                    >
+                      💾 Save to Library
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className={styles.messageInputRow}>
                 <input
                   type="text"
@@ -949,7 +1116,9 @@ export default function ChatPage() {
                   onChange={(e) => setNewMessage(e.target.value)}
                   className={styles.messageInputField}
                 />
-                <button type="submit" className={styles.sendButton}>Send</button>
+                <button type="submit" className={styles.sendButton}>
+                  {isComposingClip ? 'Send Clip' : 'Send'}
+                </button>
               </div>
             </form>
           </div>
@@ -1021,24 +1190,25 @@ export default function ChatPage() {
           <button
             type="button"
             className={styles.contextMenuItem}
-            onClick={() => openClipMenu(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end)}
+            onClick={() => openClipModal(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end, contextMenu.message!.content)}
           >
             ✂️ Clip & Comment
           </button>
           <button
             type="button"
             className={styles.contextMenuItem}
-            onClick={() => openSaveModal(contextMenu.message!)}
+            onClick={() => openClipModal(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end, contextMenu.message!.content)}
           >
-            💾 Save to My Library
+            💾 Save to Library
           </button>
         </div>
       )}
 
-      {clipModalOpen && (
+      {clipModalOpen && clipVideoId && (
         <div className={styles.modalOverlay}>
           <div className={styles.modalContent}>
             <h2 className={styles.modalTitle}>✂️ Clip & Comment</h2>
+
             <div className={styles.timeInputs}>
               <div className={styles.timeField}>
                 <label>Start Time (M:SS)</label>
@@ -1061,8 +1231,9 @@ export default function ChatPage() {
                 />
               </div>
             </div>
+
             <div className={styles.modalField}>
-              <label>Your Comment</label>
+              <label>Comment</label>
               <input
                 type="text"
                 value={clipComment}
@@ -1071,42 +1242,23 @@ export default function ChatPage() {
                 placeholder="Bro check this part..."
               />
             </div>
-            <div className={styles.modalButtons}>
-              <button type="button" onClick={() => setClipModalOpen(false)} className={styles.cancelBtn}>Cancel</button>
-              <button type="button" onClick={submitClip} className={styles.confirmBtn}>Send Clip</button>
-            </div>
-          </div>
-        </div>
-      )}
 
-      {saveModalOpen && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalContent}>
-            <h2 className={styles.modalTitle}>💾 Save to Library</h2>
             <div className={styles.modalField}>
-              <input
-                type="text"
-                value={saveComment}
-                onChange={(e) => setSaveComment(e.target.value)}
-                className={styles.modalInput}
-                placeholder="e.g., Great tutorial..."
-                autoFocus
-              />
-            </div>
-            <div className={styles.modalField}>
-              <label>Assign to Section</label>
+              <label>Save to Section (used when saving to library)</label>
               <select
-                value={saveSectionId}
-                onChange={(e) => setSaveSectionId(e.target.value)}
+                value={clipSectionId}
+                onChange={(e) => setClipSectionId(e.target.value)}
                 className={styles.modalSelect}
               >
                 <option value="">-- Uncategorized --</option>
                 {mySections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </div>
+
             <div className={styles.modalButtons}>
-              <button type="button" onClick={() => setSaveModalOpen(false)} className={styles.cancelBtn}>Cancel</button>
-              <button type="button" onClick={confirmSaveToLibrary} className={styles.confirmBtn}>Save Note</button>
+              <button type="button" onClick={() => setClipModalOpen(false)} className={styles.cancelBtn}>Cancel</button>
+              <button type="button" onClick={saveClipFromModal} className={styles.secondaryBtn}>💾 Save to Library</button>
+              <button type="button" onClick={sendClipFromModal} className={styles.confirmBtn}>Send Clip</button>
             </div>
           </div>
         </div>
