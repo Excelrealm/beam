@@ -29,7 +29,9 @@ function formatTime(seconds: number) {
 }
 
 function parseTime(timeStr: string) {
-  const parts = timeStr.trim().split(':').map(Number);
+  const trimmed = timeStr.trim();
+  if (!trimmed) return NaN;
+  const parts = trimmed.split(':').map(Number);
   if (parts.some(Number.isNaN)) return NaN;
   if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
   if (parts.length === 2) return parts[0] * 60 + parts[1];
@@ -63,6 +65,19 @@ export default function LibraryPage() {
 
   const previewVideoId = getYouTubeId(newVideoUrl.trim());
   const previewMeta = useVideoMeta(previewVideoId);
+
+  const newStartSec =
+    newStart.trim() === ''
+      ? null
+      : Number.isFinite(parseTime(newStart))
+        ? parseTime(newStart)
+        : null;
+  const newEndSec =
+    newEnd.trim() === ''
+      ? null
+      : Number.isFinite(parseTime(newEnd))
+        ? parseTime(newEnd)
+        : null;
 
   useEffect(() => {
     setPreviewCurrentTime(0);
@@ -155,6 +170,8 @@ export default function LibraryPage() {
     setNewEnd('');
     setNewComment('');
     setNewSectionId('');
+    setPreviewCurrentTime(0);
+    setPreviewDuration(0);
     fetchData();
   };
 
@@ -273,11 +290,12 @@ export default function LibraryPage() {
             {previewVideoId && (
               <ClipRangeSlider
                 duration={previewDuration}
-                start={Number.isFinite(parseTime(newStart)) ? parseTime(newStart) : 0}
-                end={Number.isFinite(parseTime(newEnd)) ? parseTime(newEnd) : 30}
+                start={newStartSec}
+                end={newEndSec}
                 currentTime={previewCurrentTime}
                 onChangeStart={(sec) => setNewStart(formatTime(sec))}
                 onChangeEnd={(sec) => setNewEnd(formatTime(sec))}
+                onReset={() => { setNewStart(''); setNewEnd(''); }}
               />
             )}
 
@@ -287,7 +305,19 @@ export default function LibraryPage() {
                 <div className={styles.timeInputRow}>
                   <input type="text" value={newStart} onChange={(e) => setNewStart(e.target.value)} className={styles.timeInput} placeholder="e.g. 1:20" />
                   {previewVideoId && (
-                    <button type="button" className={styles.useCurrentBtn} onClick={() => setNewStart(formatTime(previewCurrentTime))}>Use current</button>
+                    <button
+                      type="button"
+                      className={styles.useCurrentBtn}
+                      onClick={() => {
+                        setNewStart(formatTime(previewCurrentTime));
+                        if (!newEnd.trim()) {
+                          const dur = previewDuration > 0 ? previewDuration : previewCurrentTime + 30;
+                          setNewEnd(formatTime(Math.min(dur, previewCurrentTime + 30)));
+                        }
+                      }}
+                    >
+                      Use current
+                    </button>
                   )}
                 </div>
               </div>
@@ -296,7 +326,16 @@ export default function LibraryPage() {
                 <div className={styles.timeInputRow}>
                   <input type="text" value={newEnd} onChange={(e) => setNewEnd(e.target.value)} className={styles.timeInput} placeholder="e.g. 2:15" />
                   {previewVideoId && (
-                    <button type="button" className={styles.useCurrentBtn} onClick={() => setNewEnd(formatTime(previewCurrentTime))}>Use current</button>
+                    <button
+                      type="button"
+                      className={styles.useCurrentBtn}
+                      onClick={() => {
+                        setNewEnd(formatTime(previewCurrentTime));
+                        if (!newStart.trim()) setNewStart('0:00');
+                      }}
+                    >
+                      Use current
+                    </button>
                   )}
                 </div>
               </div>

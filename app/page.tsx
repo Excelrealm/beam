@@ -35,7 +35,9 @@ function formatTime(seconds: number) {
 }
 
 function parseTime(timeStr: string) {
-  const parts = timeStr.trim().split(':').map(Number);
+  const trimmed = timeStr.trim();
+  if (!trimmed) return NaN;
+  const parts = trimmed.split(':').map(Number);
   if (parts.some(Number.isNaN)) return NaN;
   if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
   if (parts.length === 2) return parts[0] * 60 + parts[1];
@@ -140,7 +142,6 @@ export default function ChatPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const lastConvIdRef = useRef<number | string | null>(null);
 
-  // Library sections
   const [mySections, setMySections] = useState<any[]>([]);
 
   // Unified clip modal
@@ -158,6 +159,22 @@ export default function ChatPage() {
   const previewVideoId = getYouTubeId(videoUrl.trim());
   const previewMeta = useVideoMeta(previewVideoId);
   const clipMeta = useVideoMeta(clipVideoId);
+
+  const composeStartSec =
+    composeStart.trim() === ''
+      ? null
+      : Number.isFinite(parseTime(composeStart))
+        ? parseTime(composeStart)
+        : null;
+  const composeEndSec =
+    composeEnd.trim() === ''
+      ? null
+      : Number.isFinite(parseTime(composeEnd))
+        ? parseTime(composeEnd)
+        : null;
+
+  const clipStartSec = Number.isFinite(parseTime(clipStart)) ? parseTime(clipStart) : null;
+  const clipEndSec = Number.isFinite(parseTime(clipEnd)) ? parseTime(clipEnd) : null;
 
   useEffect(() => {
     setPreviewCurrentTime(0);
@@ -180,63 +197,61 @@ export default function ChatPage() {
     };
   }, [contextMenu]);
 
- const fetchConversations = useCallback(async () => {
-  if (!user) return;
-  const { data, error } = await supabase
-    .from('conversations')
-    .select(`id, name, is_group, invite_code, created_at, conversation_participants (user_id, profiles (id, username, avatar_url))`)
-    .order('created_at', { ascending: false });
+  const fetchConversations = useCallback(async () => {
+    if (!user) return;
+    const { data, error } = await supabase
+      .from('conversations')
+      .select(`id, name, is_group, invite_code, created_at, conversation_participants (user_id, profiles (id, username, avatar_url))`)
+      .order('created_at', { ascending: false });
 
-  if (error) {
-    console.error("Error fetching conversations:", error);
-    return;
-  }
-
-  if (data) {
-    const formattedConvs: Conversation[] = data.map((c: any) => ({
-      id: c.id,
-      name: c.name,
-      is_group: c.is_group,
-      invite_code: c.invite_code,
-      participants: c.conversation_participants.map((p: any) => p.profiles).filter(Boolean),
-    }));
-
-    setConversations(formattedConvs);
-
-    // Check ?conv= param (set by /invite/[code] after joining)
-    let targetConvId: number | null = null;
-    if (typeof window !== 'undefined') {
-      try {
-        const params = new URLSearchParams(window.location.search);
-        const convStr = params.get('conv');
-        if (convStr) {
-          const parsed = Number(convStr);
-          if (Number.isFinite(parsed)) targetConvId = parsed;
-        }
-      } catch { /* ignore */ }
+    if (error) {
+      console.error("Error fetching conversations:", error);
+      return;
     }
 
-    if (targetConvId) {
-      const target = formattedConvs.find(c => c.id === targetConvId);
-      if (target) {
-        setActiveConv(target);
-        // Clear the ?conv= param so future tab-focus refetches don't reselect it
+    if (data) {
+      const formattedConvs: Conversation[] = data.map((c: any) => ({
+        id: c.id,
+        name: c.name,
+        is_group: c.is_group,
+        invite_code: c.invite_code,
+        participants: c.conversation_participants.map((p: any) => p.profiles).filter(Boolean),
+      }));
+
+      setConversations(formattedConvs);
+
+      let targetConvId: number | null = null;
+      if (typeof window !== 'undefined') {
         try {
-          window.history.replaceState({}, '', window.location.pathname);
+          const params = new URLSearchParams(window.location.search);
+          const convStr = params.get('conv');
+          if (convStr) {
+            const parsed = Number(convStr);
+            if (Number.isFinite(parsed)) targetConvId = parsed;
+          }
         } catch { /* ignore */ }
-        return;
       }
-    }
 
-    setActiveConv(prev => {
-      if (prev) {
-        const updated = formattedConvs.find(c => c.id === prev.id);
-        return updated || prev;
+      if (targetConvId) {
+        const target = formattedConvs.find(c => c.id === targetConvId);
+        if (target) {
+          setActiveConv(target);
+          try {
+            window.history.replaceState({}, '', window.location.pathname);
+          } catch { /* ignore */ }
+          return;
+        }
       }
-      return formattedConvs.length > 0 ? formattedConvs[0] : null;
-    });
-  }
-}, [user]);
+
+      setActiveConv(prev => {
+        if (prev) {
+          const updated = formattedConvs.find(c => c.id === prev.id);
+          return updated || prev;
+        }
+        return formattedConvs.length > 0 ? formattedConvs[0] : null;
+      });
+    }
+  }, [user]);
 
   const fetchStories = useCallback(async () => {
     if (!user) return;
@@ -494,6 +509,8 @@ export default function ChatPage() {
     setVideoUrl('');
     setComposeStart('');
     setComposeEnd('');
+    setPreviewCurrentTime(0);
+    setPreviewDuration(0);
 
     const tempId = `temp-${Date.now()}`;
     const tempMsg: Message = {
@@ -575,6 +592,31 @@ export default function ChatPage() {
     setComposeStart('');
     setComposeEnd('');
     setNewMessage('');
+    setPreviewCurrentTime(0);
+    setPreviewDuration(0);
+  };
+
+  const useCurrentAsComposeStart = () => {
+    const t = formatTime(previewCurrentTime);
+    setComposeStart(t);
+    if (composeEnd.trim() === '' || (Number.isFinite(parseTime(composeEnd)) && parseTime(composeEnd) <= previewCurrentTime)) {
+      const dur = previewDuration > 0 ? previewDuration : previewCurrentTime + 30;
+      const endVal = Math.max(previewCurrentTime + 1, Math.min(dur, previewCurrentTime + 30));
+      setComposeEnd(formatTime(endVal));
+    }
+  };
+
+  const useCurrentAsComposeEnd = () => {
+    const t = formatTime(previewCurrentTime);
+    if (previewCurrentTime <= 0) {
+      setComposeStart('0:00');
+      setComposeEnd('0:30');
+      return;
+    }
+    setComposeEnd(t);
+    if (composeStart.trim() === '' || (Number.isFinite(parseTime(composeStart)) && parseTime(composeStart) >= previewCurrentTime)) {
+      setComposeStart('0:00');
+    }
   };
 
   useEffect(() => {
@@ -749,9 +791,9 @@ export default function ChatPage() {
   const activeConvName = activeConv?.is_group ? activeConv.name : activeOther?.username || 'Unknown User';
   const activeConvAvatar = activeConv?.is_group ? null : activeOther?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeOther?.id}`;
 
-  const previewStartSec = composeStart.trim() !== '' && Number.isFinite(parseTime(composeStart)) ? parseTime(composeStart) : null;
-  const previewEndSec = composeEnd.trim() !== '' && Number.isFinite(parseTime(composeEnd)) ? parseTime(composeEnd) : null;
-  const isComposingClip = previewVideoId && (composeStart.trim() !== '' || composeEnd.trim() !== '');
+  const previewStartSec = composeStartSec;
+  const previewEndSec = composeEndSec;
+  const isComposingClip = previewVideoId && (composeStartSec !== null || composeEndSec !== null);
 
   return (
     <div className={styles.layout}>
@@ -956,71 +998,75 @@ export default function ChatPage() {
                     <span className={styles.composePreviewLabel}>
                       Preview {previewMeta?.title ? `— ${previewMeta.title}` : '— clip before sending'}
                     </span>
-                    <button type="button" className={styles.clearComposeBtn} onClick={() => { setVideoUrl(''); setComposeStart(''); setComposeEnd(''); }}>
+                    <button type="button" className={styles.clearComposeBtn} onClick={() => { setVideoUrl(''); setComposeStart(''); setComposeEnd(''); setPreviewCurrentTime(0); setPreviewDuration(0); }}>
                       Clear
                     </button>
                   </div>
 
-                  <div className={styles.composeVideoWrap}>
-                    <YouTubePlayer
-                      videoId={previewVideoId}
-                      start={previewStartSec}
-                      end={previewEndSec}
-                      onTimeUpdate={setPreviewCurrentTime}
-                      onDurationChange={setPreviewDuration}
-                    />
-                  </div>
+                  <div className={styles.composePreviewBody}>
+                    <div className={styles.composeVideoWrap}>
+                      <YouTubePlayer
+                        videoId={previewVideoId}
+                        start={previewStartSec}
+                        end={previewEndSec}
+                        onTimeUpdate={setPreviewCurrentTime}
+                        onDurationChange={setPreviewDuration}
+                      />
+                    </div>
 
-                  <ClipRangeSlider
-                    duration={previewDuration}
-                    start={Number.isFinite(parseTime(composeStart)) ? parseTime(composeStart) : 0}
-                    end={Number.isFinite(parseTime(composeEnd)) ? parseTime(composeEnd) : 30}
-                    currentTime={previewCurrentTime}
-                    onChangeStart={(sec) => setComposeStart(formatTime(sec))}
-                    onChangeEnd={(sec) => setComposeEnd(formatTime(sec))}
-                  />
+                    <div className={styles.composeControls}>
+                      <ClipRangeSlider
+                        duration={previewDuration}
+                        start={composeStartSec}
+                        end={composeEndSec}
+                        currentTime={previewCurrentTime}
+                        onChangeStart={(sec) => setComposeStart(formatTime(sec))}
+                        onChangeEnd={(sec) => setComposeEnd(formatTime(sec))}
+                        onReset={() => { setComposeStart(''); setComposeEnd(''); }}
+                      />
 
-                  <div className={styles.composeClipRow}>
-                    <div className={styles.composeTimeField}>
-                      <label>Start</label>
-                      <div className={styles.composeTimeInputRow}>
-                        <input
-                          type="text"
-                          placeholder="0:00"
-                          value={composeStart}
-                          onChange={(e) => setComposeStart(e.target.value)}
-                          className={styles.timeInput}
-                        />
-                        <button type="button" className={styles.useCurrentBtn} onClick={() => setComposeStart(formatTime(previewCurrentTime))}>
-                          Use current
+                      <div className={styles.composeClipRow}>
+                        <div className={styles.composeTimeField}>
+                          <label>Start</label>
+                          <div className={styles.composeTimeInputRow}>
+                            <input
+                              type="text"
+                              placeholder="0:00"
+                              value={composeStart}
+                              onChange={(e) => setComposeStart(e.target.value)}
+                              className={styles.timeInput}
+                            />
+                            <button type="button" className={styles.useCurrentBtn} onClick={useCurrentAsComposeStart}>
+                              Use current
+                            </button>
+                          </div>
+                        </div>
+                        <div className={styles.composeTimeField}>
+                          <label>End</label>
+                          <div className={styles.composeTimeInputRow}>
+                            <input
+                              type="text"
+                              placeholder="0:30"
+                              value={composeEnd}
+                              onChange={(e) => setComposeEnd(e.target.value)}
+                              className={styles.timeInput}
+                            />
+                            <button type="button" className={styles.useCurrentBtn} onClick={useCurrentAsComposeEnd}>
+                              Use current
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className={styles.composeBottomRow}>
+                        <p className={styles.composeHint}>
+                          Leave times blank to send the full video, or set Start/End to send a clip.
+                        </p>
+                        <button type="button" className={styles.actionBtn} onClick={saveComposeToLibrary}>
+                          💾 Save to Library
                         </button>
                       </div>
                     </div>
-                    <div className={styles.composeTimeField}>
-                      <label>End</label>
-                      <div className={styles.composeTimeInputRow}>
-                        <input
-                          type="text"
-                          placeholder="0:30"
-                          value={composeEnd}
-                          onChange={(e) => setComposeEnd(e.target.value)}
-                          className={styles.timeInput}
-                        />
-                        <button type="button" className={styles.useCurrentBtn} onClick={() => setComposeEnd(formatTime(previewCurrentTime))}>
-                          Use current
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <p className={styles.composeHint}>
-                    Leave times blank to send the full video, or set Start/End to send a clip.
-                  </p>
-
-                  <div className={styles.composeActions}>
-                    <button type="button" className={styles.actionBtn} onClick={saveComposeToLibrary}>
-                      💾 Save to Library
-                    </button>
                   </div>
                 </div>
               )}
@@ -1090,8 +1136,8 @@ export default function ChatPage() {
             <div className={styles.composeVideoWrap} style={{ width: '100%' }}>
               <YouTubePlayer
                 videoId={clipVideoId}
-                start={Number.isFinite(parseTime(clipStart)) ? parseTime(clipStart) : null}
-                end={Number.isFinite(parseTime(clipEnd)) ? parseTime(clipEnd) : null}
+                start={clipStartSec}
+                end={clipEndSec}
                 onTimeUpdate={setClipCurrentTime}
                 onDurationChange={setClipDuration}
               />
@@ -1099,11 +1145,12 @@ export default function ChatPage() {
 
             <ClipRangeSlider
               duration={clipDuration}
-              start={Number.isFinite(parseTime(clipStart)) ? parseTime(clipStart) : 0}
-              end={Number.isFinite(parseTime(clipEnd)) ? parseTime(clipEnd) : 30}
+              start={clipStartSec}
+              end={clipEndSec}
               currentTime={clipCurrentTime}
               onChangeStart={(sec) => setClipStart(formatTime(sec))}
               onChangeEnd={(sec) => setClipEnd(formatTime(sec))}
+              onReset={() => { setClipStart('0:00'); setClipEnd('0:30'); }}
             />
 
             <div className={styles.timeInputs}>

@@ -16,6 +16,13 @@
   flex-wrap: wrap;
 }
 
+.headerRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .label {
   font-size: 0.72rem;
   font-weight: 700;
@@ -28,52 +35,112 @@
   font-size: 0.75rem;
   color: #93c5fd;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-.sliderRow {
-  display: grid;
-  grid-template-columns: 42px 1fr 46px;
-  align-items: center;
-  gap: 8px;
-}
-
-.tag {
-  font-size: 0.72rem;
+.resetBtn {
+  background: transparent;
+  border: 1px solid #27272a;
   color: #a1a1aa;
+  font-size: 0.7rem;
   font-weight: 600;
-}
-
-.range {
-  width: 100%;
-  accent-color: #3b82f6;
-  height: 20px;
+  padding: 3px 8px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
-.time {
-  font-size: 0.75rem;
-  color: #e4e4e7;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
+.resetBtn:hover {
+  color: #f4f4f5;
+  border-color: #3f3f46;
 }
 
-.currentRow {
+.trackArea {
+  position: relative;
+  height: 28px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 0.75rem;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+.disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 6px;
+  background: #3f3f46;
+  border-radius: 999px;
+}
+
+.rangeFill {
+  position: absolute;
+  height: 6px;
+  background: #3b82f6;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.currentMarker {
+  position: absolute;
+  width: 2px;
+  height: 14px;
+  background: #22c55e;
+  border-radius: 1px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.thumb {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #f4f4f5;
+  border: 3px solid #3b82f6;
+  transform: translateX(-50%);
+  cursor: grab;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  z-index: 2;
+}
+
+.thumb:hover,
+.thumbActive {
+  background: #ffffff;
+  border-color: #60a5fa;
+  cursor: grabbing;
+  z-index: 3;
+}
+
+.thumb:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.footerRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.72rem;
+  color: #a1a1aa;
+  font-variant-numeric: tabular-nums;
+}
+
+.currentLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   color: #a1a1aa;
 }
 
 .currentDot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: #22c55e;
-}
-
-@media (max-width: 520px) {
-  .sliderRow {
-    grid-template-columns: 38px 1fr 42px;
-  }
 }
