@@ -4,6 +4,7 @@
 import { useEffect, useState, Suspense } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useRouter, useParams } from 'next/navigation';
+import styles from './invite.module.css';
 
 const supabase = createClient();
 
@@ -16,13 +17,12 @@ function InviteContent() {
   useEffect(() => {
     const joinChat = async () => {
       const { data: { session } } = await supabase.auth.getSession();
-      
-      // THE FIX IS HERE: Pass the invite code to the login page
-      if (!session) { 
-        router.push(`/login?next=/invite/${code}`); 
-        return; 
+
+      if (!session) {
+        router.push(`/login?next=/invite/${code}`);
+        return;
       }
-      
+
       if (!code) return;
 
       if (code.length > 20) {
@@ -39,16 +39,18 @@ function InviteContent() {
   }, [code, router]);
 
   return (
-    <div style={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center', background: '#09090b', color: 'white', flexDirection: 'column', gap: '20px' }}>
-      <h1 style={{ fontSize: '2rem', fontWeight: 'bold' }}>Beam</h1>
-      <p style={{ color: '#a1a1aa' }}>{status}</p>
+    <div className={styles.container}>
+      <div className={styles.card}>
+        <h1 className={styles.logo}>⚡ Beam</h1>
+        <p className={styles.status}>{status}</p>
+      </div>
     </div>
   );
 }
 
 export default function InvitePage() {
   return (
-    <Suspense fallback={<div style={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center', background: '#09090b', color: 'white' }}>Loading...</div>}>
+    <Suspense fallback={<div className={styles.container}><div className={styles.card}><p className={styles.status}>Loading...</p></div></div>}>
       <InviteContent />
     </Suspense>
   );

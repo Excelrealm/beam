@@ -87,10 +87,10 @@ export default function ProfilePage() {
 
   return (
     <div className={styles.container}>
+      // profile header
       <header className={styles.header}>
         <button onClick={() => router.push('/')} className={styles.backBtn}>← Back to Chat</button>
-        <h1 style={{ fontSize: '1.25rem', fontWeight: 'bold' }}>Edit Profile</h1>
-        <div style={{ width: '100px' }}></div>
+        <h1>Edit Profile</h1>
       </header>
 
       <main className={styles.main}>

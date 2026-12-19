@@ -1,5 +1,9 @@
 /* app/profile/profile.module.css */
-.container { min-height: 100vh; background: #09090b; color: white; font-family: 'Inter', sans-serif; }
+.container { 
+  min-height: 100vh;
+  min-height: 100dvh; 
+  background: #09090b; color: white; 
+  font-family: 'Inter', sans-serif; }
 
 .header {
   display: flex;

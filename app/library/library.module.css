@@ -1,5 +1,13 @@
 /* app/library/library.module.css */
-.container { min-height: 100vh; background: #09090b; color: white; font-family: 'Inter', sans-serif; display: flex; flex-direction: column; }
+.container {  
+  min-height: 100vh;
+  min-height: 100dvh;   
+  background: #09090b; 
+  color: white; 
+  font-family: 'Inter', sans-serif; 
+  display: flex; 
+  flex-direction: column; }
+
 .header { display: flex; justify-content: space-between; align-items: center; padding: 1rem 2rem; background: rgba(9, 9, 11, 0.8); backdrop-filter: blur(12px); border-bottom: 1px solid #27272a; position: sticky; top: 0; z-index: 50; }
 .backBtn { background: none; border: none; color: #a1a1aa; font-weight: 600; cursor: pointer; font-size: 0.95rem; display: flex; align-items: center; gap: 8px; transition: color 0.2s; }
 .backBtn:hover { color: white; }

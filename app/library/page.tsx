@@ -67,10 +67,10 @@ export default function LibraryPage() {
 
   return (
     <div className={styles.container}>
+      // library header
       <header className={styles.header}>
         <button onClick={() => router.push('/')} className={styles.backBtn}>← Back to Chat</button>
-        <h1 style={{ fontSize: '1.25rem', fontWeight: 'bold' }}>My Library</h1>
-        <div style={{ width: '100px' }}></div>
+        <h1>My Library</h1>
       </header>
 
       <div className={styles.layout}>
