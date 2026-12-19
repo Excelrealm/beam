@@ -1,23 +1,187 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import styles from './YouTubePlayer.module.css';
+import { useVideoMeta, getYouTubeThumbnail } from '@/lib/video-meta';
 
 interface YouTubePlayerProps {
   videoId: string;
   start?: number | null;
   end?: number | null;
+  stopAtEnd?: boolean;
+  clipLabel?: string | null;
+  title?: string | null;
+  channel?: string | null;
+  onTimeUpdate?: (seconds: number) => void;
+  onReady?: () => void;
 }
 
-export default function YouTubePlayer({ videoId, start, end }: YouTubePlayerProps) {
-  const [playing, setPlaying] = useState(false);
+declare global {
+  interface Window {
+    YT?: any;
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
 
-  const params = new URLSearchParams();
-  if (start !== null && start !== undefined) params.append('start', String(start));
-  if (end !== null && end !== undefined) params.append('end', String(end));
-  if (playing) params.append('autoplay', '1');
-  const queryString = params.toString();
-  const videoUrl = `https://www.youtube.com/embed/${videoId}${queryString ? `?${queryString}` : ''}`;
+let ytApiPromise: Promise<any> | null = null;
+
+function loadYouTubeApi(): Promise<any> {
+  if (typeof window === 'undefined') return Promise.reject(new Error('SSR'));
+
+  if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+  if (ytApiPromise) return ytApiPromise;
+
+  ytApiPromise = new Promise((resolve) => {
+    const existing = document.getElementById('youtube-iframe-api');
+    if (!existing) {
+      const tag = document.createElement('script');
+      tag.id = 'youtube-iframe-api';
+      tag.src = 'https://www.youtube.com/iframe_api';
+      document.head.appendChild(tag);
+    }
+
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      if (typeof prev === 'function') prev();
+      if (window.YT) resolve(window.YT);
+    };
+
+    if (window.YT && window.YT.Player) resolve(window.YT);
+  });
+
+  return ytApiPromise;
+}
+
+export default function YouTubePlayer({
+  videoId,
+  start,
+  end,
+  stopAtEnd = true,
+  clipLabel,
+  title,
+  channel,
+  onTimeUpdate,
+  onReady,
+}: YouTubePlayerProps) {
+  const [playing, setPlaying] = useState(false);
+  const meta = useVideoMeta(videoId);
+
+  const titleText = title ?? meta?.title ?? null;
+  const channelText = channel ?? meta?.channel ?? null;
+  const thumbUrl = meta?.thumbnailUrl || getYouTubeThumbnail(videoId);
+
+  const rawId = useId();
+  const playerId = `yt-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+  const playerRef = useRef<any>(null);
+  const intervalRef = useRef<number | null>(null);
+
+  const startRef = useRef(start);
+  const endRef = useRef(end);
+  const stopAtEndRef = useRef(stopAtEnd);
+  const onTimeUpdateRef = useRef(onTimeUpdate);
+  const onReadyRef = useRef(onReady);
+
+  useEffect(() => { startRef.current = start; }, [start]);
+  useEffect(() => { endRef.current = end; }, [end]);
+  useEffect(() => { stopAtEndRef.current = stopAtEnd; }, [stopAtEnd]);
+  useEffect(() => { onTimeUpdateRef.current = onTimeUpdate; }, [onTimeUpdate]);
+  useEffect(() => { onReadyRef.current = onReady; }, [onReady]);
+
+  useEffect(() => { setPlaying(false); }, [videoId]);
+
+  const clearIntervalSafe = () => {
+    if (intervalRef.current !== null) {
+      window.clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!playing) return;
+
+    let destroyed = false;
+
+    const init = async () => {
+      try {
+        const YT = await loadYouTubeApi();
+        if (destroyed) return;
+
+        const container = document.getElementById(playerId);
+        if (!container) return;
+
+        const playerVars: any = {
+          autoplay: 1,
+          controls: 1,
+          rel: 0,
+          modestbranding: 1,
+          playsinline: 1,
+        };
+
+        if (startRef.current !== null && startRef.current !== undefined) {
+          playerVars.start = Math.max(0, Math.floor(startRef.current));
+        }
+        if (stopAtEndRef.current && endRef.current !== null && endRef.current !== undefined) {
+          playerVars.end = Math.max(0, Math.floor(endRef.current));
+        }
+
+        const player = new YT.Player(playerId, {
+          videoId,
+          playerVars,
+          events: {
+            onReady: (e: any) => {
+              playerRef.current = e.target;
+              try { e.target.playVideo(); } catch { /* ignore */ }
+              onReadyRef.current?.();
+            },
+            onStateChange: (e: any) => {
+              if (e.data === 1) {
+                clearIntervalSafe();
+                intervalRef.current = window.setInterval(() => {
+                  const p = playerRef.current;
+                  if (p && typeof p.getCurrentTime === 'function') {
+                    const t = p.getCurrentTime();
+                    if (typeof t === 'number') {
+                      onTimeUpdateRef.current?.(t);
+                      if (
+                        stopAtEndRef.current &&
+                        endRef.current !== null &&
+                        endRef.current !== undefined &&
+                        t >= endRef.current
+                      ) {
+                        try { p.pauseVideo(); } catch { /* ignore */ }
+                        clearIntervalSafe();
+                      }
+                    }
+                  }
+                }, 500);
+              } else {
+                clearIntervalSafe();
+                const p = playerRef.current;
+                if (p && typeof p.getCurrentTime === 'function') {
+                  const t = p.getCurrentTime();
+                  if (typeof t === 'number') onTimeUpdateRef.current?.(t);
+                }
+              }
+            },
+          },
+        });
+
+        playerRef.current = player;
+      } catch (err) {
+        console.error('YouTube player init failed', err);
+      }
+    };
+
+    init();
+
+    return () => {
+      destroyed = true;
+      clearIntervalSafe();
+      try { playerRef.current?.destroy?.(); } catch { /* ignore */ }
+      playerRef.current = null;
+    };
+  }, [playing, videoId, playerId]);
 
   if (!playing) {
     return (
@@ -33,25 +197,28 @@ export default function YouTubePlayer({ videoId, start, end }: YouTubePlayerProp
       >
         <img
           className={styles.thumbnail}
-          src={`https://img.youtube.com/vi/${videoId}/hqdefault.jpg`}
-          alt="Video thumbnail"
+          src={thumbUrl}
+          alt={titleText || 'Video thumbnail'}
           loading="lazy"
         />
+
+        {clipLabel && <div className={styles.clipPill}>{clipLabel}</div>}
+
         <div className={styles.playButton}>▶</div>
+
+        {(titleText || channelText) && (
+          <div className={styles.metaOverlay}>
+            {titleText && <div className={styles.metaTitle}>{titleText}</div>}
+            {channelText && <div className={styles.metaChannel}>{channelText}</div>}
+          </div>
+        )}
       </div>
     );
   }
 
   return (
     <div className={styles.playerWrapper}>
-      <iframe
-        className={styles.iframe}
-        src={videoUrl}
-        title="YouTube video player"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-        allowFullScreen
-        referrerPolicy="strict-origin-when-cross-origin"
-      />
+      <div id={playerId} className={styles.playerHost} />
     </div>
   );
 }

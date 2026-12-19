@@ -1,0 +1,63 @@
+.dock {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  width: min(320px, calc(100vw - 32px));
+  background: #0f0f12;
+  border: 1px solid #27272a;
+  border-radius: 14px;
+  overflow: hidden;
+  z-index: 250;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid #27272a;
+  background: #18181b;
+}
+
+.title {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #e4e4e7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.closeBtn {
+  background: transparent;
+  border: 1px solid #27272a;
+  color: #a1a1aa;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.closeBtn:hover {
+  color: #fff;
+  border-color: #3f3f46;
+}
+
+.playerWrap {
+  width: 100%;
+  background: #000;
+}
+
+@media (max-width: 520px) {
+  .dock {
+    right: 8px;
+    left: 8px;
+    width: auto;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+}

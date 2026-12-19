@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/client';
 import YouTubePlayer from '@/components/YouTubePlayer';
 import { useRouter } from 'next/navigation';
 import styles from './library.module.css';
+import { useVideoMeta } from '@/lib/video-meta';
 
 const supabase = createClient();
 
@@ -38,7 +39,7 @@ function parseTime(timeStr: string) {
 function getYouTubeId(url: string): string | null {
   const regExp = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
   const match = url.match(regExp);
-  return (match && match[1]) ? match[1] : null;
+  return match && match[1] ? match[1] : null;
 }
 
 export default function LibraryPage() {
@@ -56,21 +57,21 @@ export default function LibraryPage() {
   const [newComment, setNewComment] = useState('');
   const [newSectionId, setNewSectionId] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [previewCurrentTime, setPreviewCurrentTime] = useState(0);
+
+  const previewVideoId = getYouTubeId(newVideoUrl.trim());
+  const previewMeta = useVideoMeta(previewVideoId);
+
+  useEffect(() => { setPreviewCurrentTime(0); }, [previewVideoId]);
 
   const fetchData = async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) { router.push('/login'); return; }
 
-    const { data: secData } = await supabase
-      .from('library_sections')
-      .select('*')
-      .order('created_at', { ascending: true });
+    const { data: secData } = await supabase.from('library_sections').select('*').order('created_at', { ascending: true });
     if (secData) setSections(secData);
 
-    const { data: clipData } = await supabase
-      .from('saved_clips')
-      .select('*')
-      .order('created_at', { ascending: false });
+    const { data: clipData } = await supabase.from('saved_clips').select('*').order('created_at', { ascending: false });
     if (clipData) setClips(clipData);
 
     setIsLoading(false);
@@ -83,10 +84,7 @@ export default function LibraryPage() {
     if (!newSectionName.trim()) return;
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
-    await supabase.from('library_sections').insert({
-      name: newSectionName.trim(),
-      user_id: session.user.id,
-    });
+    await supabase.from('library_sections').insert({ name: newSectionName.trim(), user_id: session.user.id });
     setNewSectionName('');
     fetchData();
   };
@@ -99,29 +97,19 @@ export default function LibraryPage() {
 
   const handleDeleteClip = async (id: number) => {
     if (!confirm("Delete this clip from your library?")) return;
-    setClips((current) => current.filter(c => c.id !== id));
+    setClips(current => current.filter(c => c.id !== id));
     await supabase.from('saved_clips').delete().eq('id', id);
   };
 
   const handleAddVideo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newVideoUrl.trim()) {
-      alert('Paste a YouTube link first.');
-      return;
-    }
-
+    if (!newVideoUrl.trim()) { alert('Paste a YouTube link first.'); return; }
     const videoId = getYouTubeId(newVideoUrl.trim());
-    if (!videoId) {
-      alert('Invalid YouTube link.');
-      return;
-    }
+    if (!videoId) { alert('Invalid YouTube link.'); return; }
 
     const hasStart = newStart.trim() !== '';
     const hasEnd = newEnd.trim() !== '';
-    if (hasStart !== hasEnd) {
-      alert('Provide both Start and End time, or leave both blank to save the full video.');
-      return;
-    }
+    if (hasStart !== hasEnd) { alert('Provide both Start and End time, or leave both blank to save the full video.'); return; }
 
     let startSec: number | null = null;
     let endSec: number | null = null;
@@ -138,13 +126,8 @@ export default function LibraryPage() {
     }
 
     setIsSaving(true);
-
     const { data: { session } } = await supabase.auth.getSession();
-    if (!session) {
-      setIsSaving(false);
-      router.push('/login');
-      return;
-    }
+    if (!session) { setIsSaving(false); router.push('/login'); return; }
 
     const parsedSectionId = newSectionId === '' ? null : parseInt(newSectionId);
 
@@ -159,10 +142,7 @@ export default function LibraryPage() {
 
     setIsSaving(false);
 
-    if (error) {
-      alert(`Failed to save: ${error.message}`);
-      return;
-    }
+    if (error) { alert(`Failed to save: ${error.message}`); return; }
 
     setAddModalOpen(false);
     setNewVideoUrl('');
@@ -184,53 +164,33 @@ export default function LibraryPage() {
         ? clips.filter(c => !c.section_id)
         : clips.filter(c => c.section_id === activeSection);
 
-  const previewVideoId = getYouTubeId(newVideoUrl);
-
   return (
     <div className={styles.container}>
       <header className={styles.header}>
         <button onClick={() => router.push('/')} className={styles.backBtn}>← Back to Chat</button>
         <h1>My Library</h1>
-        <button onClick={() => setAddModalOpen(true)} className={styles.addClipBtn}>
-          ➕ Add Video / Clip
-        </button>
+        <button onClick={() => setAddModalOpen(true)} className={styles.addClipBtn}>➕ Add Video / Clip</button>
       </header>
 
       <div className={styles.layout}>
         <aside className={styles.sidebar}>
           <div>
             <div className={styles.sidebarTitle}>Sections</div>
-            <button
-              onClick={() => setActiveSection(null)}
-              className={`${styles.sectionBtn} ${activeSection === null ? styles.sectionBtnActive : ''}`}
-            >
+            <button onClick={() => setActiveSection(null)} className={`${styles.sectionBtn} ${activeSection === null ? styles.sectionBtnActive : ''}`}>
               📁 All Saved <span>{clips.length}</span>
             </button>
-            <button
-              onClick={() => setActiveSection(0)}
-              className={`${styles.sectionBtn} ${activeSection === 0 ? styles.sectionBtnActive : ''}`}
-            >
+            <button onClick={() => setActiveSection(0)} className={`${styles.sectionBtn} ${activeSection === 0 ? styles.sectionBtnActive : ''}`}>
               📥 Uncategorized <span>{clips.filter(c => !c.section_id).length}</span>
             </button>
             {sections.map(sec => (
-              <button
-                key={sec.id}
-                onClick={() => setActiveSection(sec.id)}
-                className={`${styles.sectionBtn} ${activeSection === sec.id ? styles.sectionBtnActive : ''}`}
-              >
+              <button key={sec.id} onClick={() => setActiveSection(sec.id)} className={`${styles.sectionBtn} ${activeSection === sec.id ? styles.sectionBtnActive : ''}`}>
                 🗂️ {sec.name} <span>{clips.filter(c => c.section_id === sec.id).length}</span>
               </button>
             ))}
           </div>
 
           <form onSubmit={handleCreateSection} className={styles.addSectionForm}>
-            <input
-              type="text"
-              placeholder="New Section..."
-              value={newSectionName}
-              onChange={(e) => setNewSectionName(e.target.value)}
-              className={styles.inputSection}
-            />
+            <input type="text" placeholder="New Section..." value={newSectionName} onChange={(e) => setNewSectionName(e.target.value)} className={styles.inputSection} />
             <button type="submit" className={styles.addSectionBtn}>+</button>
           </form>
         </aside>
@@ -246,20 +206,19 @@ export default function LibraryPage() {
               const isClip = clip.clip_start !== null && clip.clip_end !== null;
               return (
                 <div key={clip.id} className={styles.card}>
-                  <YouTubePlayer videoId={clip.video_id} start={clip.clip_start} end={clip.clip_end} />
+                  <YouTubePlayer
+                    videoId={clip.video_id}
+                    start={clip.clip_start}
+                    end={clip.clip_end}
+                    clipLabel={isClip ? `${formatTime(clip.clip_start!)} - ${formatTime(clip.clip_end!)}` : null}
+                  />
                   <div className={styles.cardFooter}>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <span className={isClip ? styles.badge : styles.badgeFull}>
-                        {isClip
-                          ? `${formatTime(clip.clip_start!)} - ${formatTime(clip.clip_end!)}`
-                          : 'Full Video'}
+                        {isClip ? `${formatTime(clip.clip_start!)} - ${formatTime(clip.clip_end!)}` : 'Full Video'}
                       </span>
                       <p className={styles.comment}>{clip.content || "No note saved."}</p>
-                      <select
-                        className={styles.moveSelect}
-                        value={clip.section_id || ''}
-                        onChange={(e) => handleMoveClip(clip.id, e.target.value)}
-                      >
+                      <select className={styles.moveSelect} value={clip.section_id || ''} onChange={(e) => handleMoveClip(clip.id, e.target.value)}>
                         <option value="">Uncategorized</option>
                         {sections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                       </select>
@@ -292,34 +251,37 @@ export default function LibraryPage() {
 
             {previewVideoId && (
               <div className={styles.previewWrap}>
-                <img
-                  src={`https://img.youtube.com/vi/${previewVideoId}/hqdefault.jpg`}
-                  alt="Video preview"
-                  className={styles.previewImg}
+                <YouTubePlayer
+                  videoId={previewVideoId}
+                  onTimeUpdate={setPreviewCurrentTime}
                 />
+              </div>
+            )}
+
+            {previewMeta?.title && (
+              <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#f4f4f5' }}>
+                {previewMeta.title}
               </div>
             )}
 
             <div className={styles.timeInputs}>
               <div className={styles.timeField}>
                 <label>Start Time (optional)</label>
-                <input
-                  type="text"
-                  value={newStart}
-                  onChange={(e) => setNewStart(e.target.value)}
-                  className={styles.timeInput}
-                  placeholder="e.g. 1:20"
-                />
+                <div className={styles.timeInputRow}>
+                  <input type="text" value={newStart} onChange={(e) => setNewStart(e.target.value)} className={styles.timeInput} placeholder="e.g. 1:20" />
+                  {previewVideoId && (
+                    <button type="button" className={styles.useCurrentBtn} onClick={() => setNewStart(formatTime(previewCurrentTime))}>Use current</button>
+                  )}
+                </div>
               </div>
               <div className={styles.timeField}>
                 <label>End Time (optional)</label>
-                <input
-                  type="text"
-                  value={newEnd}
-                  onChange={(e) => setNewEnd(e.target.value)}
-                  className={styles.timeInput}
-                  placeholder="e.g. 2:15"
-                />
+                <div className={styles.timeInputRow}>
+                  <input type="text" value={newEnd} onChange={(e) => setNewEnd(e.target.value)} className={styles.timeInput} placeholder="e.g. 2:15" />
+                  {previewVideoId && (
+                    <button type="button" className={styles.useCurrentBtn} onClick={() => setNewEnd(formatTime(previewCurrentTime))}>Use current</button>
+                  )}
+                </div>
               </div>
             </div>
             <p className={styles.modalHint}>
@@ -328,22 +290,12 @@ export default function LibraryPage() {
 
             <div className={styles.modalField}>
               <label>Note (optional)</label>
-              <input
-                type="text"
-                value={newComment}
-                onChange={(e) => setNewComment(e.target.value)}
-                className={styles.modalInput}
-                placeholder="e.g., Watch this part later"
-              />
+              <input type="text" value={newComment} onChange={(e) => setNewComment(e.target.value)} className={styles.modalInput} placeholder="e.g., Watch this part later" />
             </div>
 
             <div className={styles.modalField}>
               <label>Assign to Section</label>
-              <select
-                value={newSectionId}
-                onChange={(e) => setNewSectionId(e.target.value)}
-                className={styles.modalInput}
-              >
+              <select value={newSectionId} onChange={(e) => setNewSectionId(e.target.value)} className={styles.modalInput}>
                 <option value="">-- Uncategorized --</option>
                 {sections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>

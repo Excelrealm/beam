@@ -6,6 +6,7 @@ import YouTubePlayer from '@/components/YouTubePlayer';
 import { useRouter } from 'next/navigation';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import styles from './page.module.css';
+import { useVideoMeta } from '@/lib/video-meta';
 
 const supabase = createClient();
 
@@ -44,7 +45,7 @@ function parseTime(timeStr: string) {
 function getYouTubeId(url: string): string | null {
   const regExp = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
   const match = url.match(regExp);
-  return (match && match[1]) ? match[1] : null;
+  return match && match[1] ? match[1] : null;
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -132,22 +133,32 @@ export default function ChatPage() {
   const [videoUrl, setVideoUrl] = useState('');
   const [composeStart, setComposeStart] = useState('');
   const [composeEnd, setComposeEnd] = useState('');
+  const [previewCurrentTime, setPreviewCurrentTime] = useState(0);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const lastConvIdRef = useRef<number | string | null>(null);
 
-  // Library sections (for clip/save modal)
+  // Library sections
   const [mySections, setMySections] = useState<any[]>([]);
 
-  // Unified Clip modal
+  // Unified clip modal
   const [clipModalOpen, setClipModalOpen] = useState(false);
   const [clipVideoId, setClipVideoId] = useState<string | null>(null);
   const [clipStart, setClipStart] = useState('0:00');
   const [clipEnd, setClipEnd] = useState('0:30');
   const [clipComment, setClipComment] = useState('');
   const [clipSectionId, setClipSectionId] = useState('');
+  const [clipCurrentTime, setClipCurrentTime] = useState(0);
 
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; message: Message | null } | null>(null);
+
+  // Metadata hooks (unconditional)
+  const previewVideoId = getYouTubeId(videoUrl.trim());
+  const previewMeta = useVideoMeta(previewVideoId);
+  const clipMeta = useVideoMeta(clipVideoId);
+
+  useEffect(() => { setPreviewCurrentTime(0); }, [previewVideoId]);
+  useEffect(() => { setClipCurrentTime(0); }, [clipVideoId]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -212,22 +223,13 @@ export default function ChatPage() {
       setUser(session.user);
       setIsLoading(false);
 
-      supabase
-        .from('profiles')
-        .select('id, username, avatar_url')
-        .eq('id', session.user.id)
-        .single()
-        .then(({ data }) => {
-          if (data) setMyProfile(data);
-        });
+      supabase.from('profiles').select('id, username, avatar_url').eq('id', session.user.id).single().then(({ data }) => {
+        if (data) setMyProfile(data);
+      });
 
-      supabase
-        .from('library_sections')
-        .select('*')
-        .order('name')
-        .then(({ data }) => {
-          if (data) setMySections(data);
-        });
+      supabase.from('library_sections').select('*').order('name').then(({ data }) => {
+        if (data) setMySections(data);
+      });
     };
     getUser();
   }, [router]);
@@ -263,93 +265,44 @@ export default function ChatPage() {
 
     const channel = supabase
       .channel('profiles-realtime')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'profiles' },
-        (payload) => {
-          const updated = (payload.new ?? {}) as any;
-          if (!updated?.id) return;
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, (payload) => {
+        const updated = (payload.new ?? {}) as any;
+        if (!updated?.id) return;
 
-          if (updated.id === user.id) {
-            setMyProfile((prev: any) => (prev ? { ...prev, ...updated } : updated));
-          }
-
-          const applyToConv = (conv: Conversation): Conversation => ({
-            ...conv,
-            participants: conv.participants.map((p) =>
-              p.id === updated.id
-                ? {
-                    ...p,
-                    username: updated.username ?? p.username,
-                    avatar_url: updated.avatar_url ?? p.avatar_url,
-                  }
-                : p
-            ),
-          });
-
-          setConversations(prev => prev.map(applyToConv));
-          setActiveConv(prev => (prev ? applyToConv(prev) : prev));
-
-          setOnlineUsers(prev =>
-            prev.map(u =>
-              u.user_id === updated.id
-                ? { ...u, username: updated.username ?? u.username }
-                : u
-            )
-          );
-
-          setAllUsers(prev =>
-            prev.map(u =>
-              u.id === updated.id
-                ? { ...u, username: updated.username ?? u.username, avatar_url: updated.avatar_url ?? u.avatar_url }
-                : u
-            )
-          );
-
-          setStories(prev =>
-            prev.map(s =>
-              s.user_id === updated.id
-                ? {
-                    ...s,
-                    profiles: {
-                      ...s.profiles,
-                      username: updated.username ?? s.profiles.username,
-                      avatar_url: updated.avatar_url ?? s.profiles.avatar_url,
-                    },
-                  }
-                : s
-            )
-          );
-
-          setActiveStory(prev =>
-            prev && prev.user_id === updated.id
-              ? {
-                  ...prev,
-                  profiles: {
-                    ...prev.profiles,
-                    username: updated.username ?? prev.profiles.username,
-                    avatar_url: updated.avatar_url ?? prev.profiles.avatar_url,
-                  },
-                }
-              : prev
-          );
-
-          setStoryComments(prev =>
-            prev.map(c =>
-              c.user_id === updated.id
-                ? {
-                    ...c,
-                    profiles: {
-                      ...c.profiles,
-                      username: updated.username ?? c.profiles.username,
-                      avatar_url: updated.avatar_url ?? c.profiles.avatar_url,
-                    },
-                  }
-                : c
-            )
-          );
+        if (updated.id === user.id) {
+          setMyProfile((prev: any) => (prev ? { ...prev, ...updated } : updated));
         }
-      )
+
+        const applyToConv = (conv: Conversation): Conversation => ({
+          ...conv,
+          participants: conv.participants.map((p) =>
+            p.id === updated.id
+              ? { ...p, username: updated.username ?? p.username, avatar_url: updated.avatar_url ?? p.avatar_url }
+              : p
+          ),
+        });
+
+        setConversations(prev => prev.map(applyToConv));
+        setActiveConv(prev => (prev ? applyToConv(prev) : prev));
+
+        setOnlineUsers(prev => prev.map(u => u.user_id === updated.id ? { ...u, username: updated.username ?? u.username } : u));
+        setAllUsers(prev => prev.map(u => u.id === updated.id ? { ...u, username: updated.username ?? u.username, avatar_url: updated.avatar_url ?? u.avatar_url } : u));
+
+        setStories(prev => prev.map(s => s.user_id === updated.id ? {
+          ...s,
+          profiles: { ...s.profiles, username: updated.username ?? s.profiles.username, avatar_url: updated.avatar_url ?? s.profiles.avatar_url },
+        } : s));
+
+        setActiveStory(prev => prev && prev.user_id === updated.id ? {
+          ...prev,
+          profiles: { ...prev.profiles, username: updated.username ?? prev.profiles.username, avatar_url: updated.avatar_url ?? prev.profiles.avatar_url },
+        } : prev);
+
+        setStoryComments(prev => prev.map(c => c.user_id === updated.id ? {
+          ...c,
+          profiles: { ...c.profiles, username: updated.username ?? c.profiles.username, avatar_url: updated.avatar_url ?? c.profiles.avatar_url },
+        } : c));
+      })
       .subscribe();
 
     return () => { supabase.removeChannel(channel); };
@@ -385,17 +338,11 @@ export default function ChatPage() {
 
     const subscription = supabase
       .channel(`chat_${convId}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${convId}` },
-        (payload) => {
-          setMessages((current) =>
-            current.find((m) => String(m.id) === String(payload.new.id))
-              ? current
-              : [...current, payload.new as Message]
-          );
-        }
-      )
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${convId}` }, (payload) => {
+        setMessages((current) =>
+          current.find((m) => String(m.id) === String(payload.new.id)) ? current : [...current, payload.new as Message]
+        );
+      })
       .subscribe();
 
     return () => {
@@ -419,10 +366,7 @@ export default function ChatPage() {
   const openNewChatModal = async () => {
     setNewChatModalOpen(true);
     if (!user) return;
-    const { data } = await supabase
-      .from('profiles')
-      .select('id, username, avatar_url')
-      .neq('id', user.id);
+    const { data } = await supabase.from('profiles').select('id, username, avatar_url').neq('id', user.id);
     if (data) setAllUsers(data);
   };
 
@@ -431,9 +375,7 @@ export default function ChatPage() {
 
     if (selectedUsers.length === 1) {
       const targetId = selectedUsers[0];
-      const existing = conversations.find(c =>
-        !c.is_group && c.participants.some(p => p.id === targetId)
-      );
+      const existing = conversations.find(c => !c.is_group && c.participants.some(p => p.id === targetId));
       if (existing) {
         setActiveConv(existing);
         setNewChatModalOpen(false);
@@ -493,17 +435,11 @@ export default function ChatPage() {
 
     if (videoUrl.trim()) {
       videoId = getYouTubeId(videoUrl.trim());
-      if (!videoId) {
-        alert("Invalid YouTube link!");
-        return;
-      }
+      if (!videoId) { alert("Invalid YouTube link!"); return; }
 
       const hasStart = composeStart.trim() !== '';
       const hasEnd = composeEnd.trim() !== '';
-      if (hasStart !== hasEnd) {
-        alert('Provide both Start and End time, or leave both blank to send the full video.');
-        return;
-      }
+      if (hasStart !== hasEnd) { alert('Provide both Start and End time, or leave both blank to send the full video.'); return; }
 
       if (hasStart && hasEnd) {
         const ps = parseTime(composeStart);
@@ -569,18 +505,11 @@ export default function ChatPage() {
 
   const saveComposeToLibrary = async () => {
     if (!user) return;
-    const previewVideoId = getYouTubeId(videoUrl.trim());
-    if (!previewVideoId) {
-      alert('Paste a valid YouTube link first.');
-      return;
-    }
+    if (!previewVideoId) { alert('Paste a valid YouTube link first.'); return; }
 
     const hasStart = composeStart.trim() !== '';
     const hasEnd = composeEnd.trim() !== '';
-    if (hasStart !== hasEnd) {
-      alert('Provide both Start and End time, or leave both blank to save the full video.');
-      return;
-    }
+    if (hasStart !== hasEnd) { alert('Provide both Start and End time, or leave both blank to save the full video.'); return; }
 
     let startSec: number | null = null;
     let endSec: number | null = null;
@@ -605,10 +534,7 @@ export default function ChatPage() {
       section_id: null,
     });
 
-    if (error) {
-      alert(`Failed to save: ${error.message}`);
-      return;
-    }
+    if (error) { alert(`Failed to save: ${error.message}`); return; }
 
     showToast('Saved to library!');
     setVideoUrl('');
@@ -627,40 +553,20 @@ export default function ChatPage() {
         .order('created_at', { ascending: true });
       if (comments) setStoryComments(comments as any);
 
-      const { count } = await supabase
-        .from('story_likes')
-        .select('*', { count: 'exact', head: true })
-        .eq('story_id', activeStory.id);
+      const { count } = await supabase.from('story_likes').select('*', { count: 'exact', head: true }).eq('story_id', activeStory.id);
       setActiveStoryLikes(count || 0);
 
-      const { data: myLike } = await supabase
-        .from('story_likes')
-        .select('*')
-        .eq('story_id', activeStory.id)
-        .eq('user_id', user.id)
-        .single();
+      const { data: myLike } = await supabase.from('story_likes').select('*').eq('story_id', activeStory.id).eq('user_id', user.id).single();
       setHasLiked(!!myLike);
     };
     fetchStoryData();
 
     const subscription = supabase
       .channel(`story_comments:${activeStory.id}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'story_comments', filter: `story_id=eq.${activeStory.id}` },
-        async payload => {
-          const { data: profile } = await supabase
-            .from('profiles')
-            .select('username, avatar_url')
-            .eq('id', payload.new.user_id)
-            .single();
-          setStoryComments((current) =>
-            current.find(c => c.id === payload.new.id)
-              ? current
-              : [...current, { ...payload.new, profiles: profile }] as any
-          );
-        }
-      )
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'story_comments', filter: `story_id=eq.${activeStory.id}` }, async payload => {
+        const { data: profile } = await supabase.from('profiles').select('username, avatar_url').eq('id', payload.new.user_id).single();
+        setStoryComments(current => current.find(c => c.id === payload.new.id) ? current : [...current, { ...payload.new, profiles: profile }] as any);
+      })
       .subscribe();
 
     return () => { supabase.removeChannel(subscription); };
@@ -696,19 +602,10 @@ export default function ChatPage() {
     if (!user || !activeStory || !newStoryComment.trim()) return;
     const commentText = newStoryComment.trim();
     setNewStoryComment('');
-    await supabase.from('story_comments').insert({
-      content: commentText,
-      story_id: activeStory.id,
-      user_id: user.id,
-    });
+    await supabase.from('story_comments').insert({ content: commentText, story_id: activeStory.id, user_id: user.id });
   };
 
-  const openClipModal = async (
-    videoId: string,
-    start?: number | null,
-    end?: number | null,
-    comment?: string | null
-  ) => {
+  const openClipModal = async (videoId: string, start?: number | null, end?: number | null, comment?: string | null) => {
     setClipVideoId(videoId);
     setClipStart(start !== null && start !== undefined ? formatTime(start) : '0:00');
     setClipEnd(end !== null && end !== undefined ? formatTime(end) : '0:30');
@@ -722,10 +619,7 @@ export default function ChatPage() {
   };
 
   const sendClipFromModal = async () => {
-    if (!user || !clipVideoId || !activeConv) {
-      alert('Unable to send clip: missing chat or video.');
-      return;
-    }
+    if (!user || !clipVideoId || !activeConv) { alert('Unable to send clip: missing chat or video.'); return; }
     const ps = parseTime(clipStart);
     const pe = parseTime(clipEnd);
     if (!Number.isFinite(ps) || !Number.isFinite(pe) || pe <= ps) {
@@ -749,16 +643,9 @@ export default function ChatPage() {
     };
     setMessages(prev => [...prev, tempMsg]);
 
-    const { error } = await supabase
-      .from('messages')
-      .insert({
-        content,
-        video_id: clipVideoId,
-        clip_start: ps,
-        clip_end: pe,
-        user_id: user.id,
-        conversation_id: convId,
-      });
+    const { error } = await supabase.from('messages').insert({
+      content, video_id: clipVideoId, clip_start: ps, clip_end: pe, user_id: user.id, conversation_id: convId,
+    });
 
     if (error) {
       console.error('Clip insert error:', error);
@@ -773,11 +660,8 @@ export default function ChatPage() {
       .eq('conversation_id', convId)
       .order('created_at', { ascending: true });
 
-    if (fetchErr) {
-      console.error('Clip refetch error:', fetchErr);
-    } else if (fresh && lastConvIdRef.current === convId) {
-      setMessages(fresh);
-    }
+    if (fetchErr) console.error('Clip refetch error:', fetchErr);
+    else if (fresh && lastConvIdRef.current === convId) setMessages(fresh);
 
     showToast('Clip sent!');
   };
@@ -802,11 +686,7 @@ export default function ChatPage() {
       section_id: parsedSectionId,
     });
 
-    if (error) {
-      alert(`Failed to save: ${error.message}`);
-      return;
-    }
-
+    if (error) { alert(`Failed to save: ${error.message}`); return; }
     showToast('Saved to library!');
     setClipModalOpen(false);
   };
@@ -832,20 +712,11 @@ export default function ChatPage() {
   if (isLoading) return <div className={styles.loadingScreen}>Loading Beam...</div>;
 
   const activeOther = activeConv?.participants.filter(Boolean).find(p => p.id !== user.id);
-  const activeConvName = activeConv?.is_group
-    ? activeConv.name
-    : activeOther?.username || 'Unknown User';
-  const activeConvAvatar = activeConv?.is_group
-    ? null
-    : activeOther?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeOther?.id}`;
+  const activeConvName = activeConv?.is_group ? activeConv.name : activeOther?.username || 'Unknown User';
+  const activeConvAvatar = activeConv?.is_group ? null : activeOther?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeOther?.id}`;
 
-  const previewVideoId = getYouTubeId(videoUrl.trim());
-  const previewStartSec = composeStart.trim() !== '' && Number.isFinite(parseTime(composeStart))
-    ? parseTime(composeStart)
-    : null;
-  const previewEndSec = composeEnd.trim() !== '' && Number.isFinite(parseTime(composeEnd))
-    ? parseTime(composeEnd)
-    : null;
+  const previewStartSec = composeStart.trim() !== '' && Number.isFinite(parseTime(composeStart)) ? parseTime(composeStart) : null;
+  const previewEndSec = composeEnd.trim() !== '' && Number.isFinite(parseTime(composeEnd)) ? parseTime(composeEnd) : null;
   const isComposingClip = previewVideoId && (composeStart.trim() !== '' || composeEnd.trim() !== '');
 
   return (
@@ -863,9 +734,7 @@ export default function ChatPage() {
             </div>
           </div>
 
-          <button type="button" className={styles.copyLinkBtn} onClick={copyMyLink}>
-            🔗 Copy My Chat Link
-          </button>
+          <button type="button" className={styles.copyLinkBtn} onClick={copyMyLink}>🔗 Copy My Chat Link</button>
 
           <div>
             <div className={styles.sectionTitle}>Stories</div>
@@ -909,9 +778,7 @@ export default function ChatPage() {
               const isDm = !conv.is_group;
               const otherUser = conv.participants.filter(Boolean).find(p => p.id !== user.id);
               const displayName = isDm ? otherUser?.username : conv.name;
-              const displayAvatar = isDm
-                ? otherUser?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${otherUser?.id}`
-                : null;
+              const displayAvatar = isDm ? otherUser?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${otherUser?.id}` : null;
 
               return (
                 <div
@@ -919,9 +786,7 @@ export default function ChatPage() {
                   className={`${styles.convItem} ${activeConv?.id === conv.id ? styles.convItemActive : ''}`}
                   onClick={() => { setActiveConv(conv); setIsMobileChatOpen(true); }}
                 >
-                  {isDm
-                    ? <img src={displayAvatar!} className={styles.convImg} alt="" />
-                    : <div className={styles.convAvatar}>{displayName?.substring(0, 2).toUpperCase()}</div>}
+                  {isDm ? <img src={displayAvatar!} className={styles.convImg} alt="" /> : <div className={styles.convAvatar}>{displayName?.substring(0, 2).toUpperCase()}</div>}
                   <div className={styles.convInfo}>
                     <h4>{displayName}</h4>
                     <p>{isDm ? 'Direct Message' : `${conv.participants.length} members`}</p>
@@ -962,9 +827,7 @@ export default function ChatPage() {
                 {activeConv.is_group && <p>{activeConv.participants.length} members</p>}
               </div>
               {activeConv.is_group && (
-                <button type="button" className={styles.inviteBtn} onClick={() => copyInviteLink(activeConv.invite_code)}>
-                  Invite
-                </button>
+                <button type="button" className={styles.inviteBtn} onClick={() => copyInviteLink(activeConv.invite_code)}>Invite</button>
               )}
             </div>
           ) : (
@@ -992,7 +855,12 @@ export default function ChatPage() {
                   {msg.video_id && (
                     <>
                       <div className={styles.videoContainer}>
-                        <YouTubePlayer videoId={msg.video_id} start={msg.clip_start} end={msg.clip_end} />
+                        <YouTubePlayer
+                          videoId={msg.video_id}
+                          start={msg.clip_start}
+                          end={msg.clip_end}
+                          clipLabel={isClip ? `${formatTime(msg.clip_start!)} - ${formatTime(msg.clip_end!)}` : null}
+                        />
                         <button
                           type="button"
                           className={styles.menuTrigger}
@@ -1010,20 +878,14 @@ export default function ChatPage() {
                         <button
                           type="button"
                           className={styles.actionBtn}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openClipModal(msg.video_id!, msg.clip_start, msg.clip_end, msg.content);
-                          }}
+                          onClick={(e) => { e.stopPropagation(); openClipModal(msg.video_id!, msg.clip_start, msg.clip_end, msg.content); }}
                         >
                           ✂️ Clip & Comment
                         </button>
                         <button
                           type="button"
                           className={styles.actionBtn}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openClipModal(msg.video_id!, msg.clip_start, msg.clip_end, msg.content);
-                          }}
+                          onClick={(e) => { e.stopPropagation(); openClipModal(msg.video_id!, msg.clip_start, msg.clip_end, msg.content); }}
                         >
                           💾 Save to Library
                         </button>
@@ -1057,12 +919,10 @@ export default function ChatPage() {
               {previewVideoId && (
                 <div className={styles.composePreview}>
                   <div className={styles.composePreviewTop}>
-                    <span className={styles.composePreviewLabel}>Preview — clip before sending</span>
-                    <button
-                      type="button"
-                      className={styles.clearComposeBtn}
-                      onClick={() => { setVideoUrl(''); setComposeStart(''); setComposeEnd(''); }}
-                    >
+                    <span className={styles.composePreviewLabel}>
+                      Preview {previewMeta?.title ? `— ${previewMeta.title}` : '— clip before sending'}
+                    </span>
+                    <button type="button" className={styles.clearComposeBtn} onClick={() => { setVideoUrl(''); setComposeStart(''); setComposeEnd(''); }}>
                       Clear
                     </button>
                   </div>
@@ -1072,24 +932,41 @@ export default function ChatPage() {
                       videoId={previewVideoId}
                       start={previewStartSec}
                       end={previewEndSec}
+                      onTimeUpdate={setPreviewCurrentTime}
                     />
                   </div>
 
                   <div className={styles.composeClipRow}>
-                    <input
-                      type="text"
-                      placeholder="Start (optional, e.g. 0:30)"
-                      value={composeStart}
-                      onChange={(e) => setComposeStart(e.target.value)}
-                      className={styles.timeInput}
-                    />
-                    <input
-                      type="text"
-                      placeholder="End (optional, e.g. 1:15)"
-                      value={composeEnd}
-                      onChange={(e) => setComposeEnd(e.target.value)}
-                      className={styles.timeInput}
-                    />
+                    <div className={styles.composeTimeField}>
+                      <label>Start</label>
+                      <div className={styles.composeTimeInputRow}>
+                        <input
+                          type="text"
+                          placeholder="0:00"
+                          value={composeStart}
+                          onChange={(e) => setComposeStart(e.target.value)}
+                          className={styles.timeInput}
+                        />
+                        <button type="button" className={styles.useCurrentBtn} onClick={() => setComposeStart(formatTime(previewCurrentTime))}>
+                          Use current
+                        </button>
+                      </div>
+                    </div>
+                    <div className={styles.composeTimeField}>
+                      <label>End</label>
+                      <div className={styles.composeTimeInputRow}>
+                        <input
+                          type="text"
+                          placeholder="0:30"
+                          value={composeEnd}
+                          onChange={(e) => setComposeEnd(e.target.value)}
+                          className={styles.timeInput}
+                        />
+                        <button type="button" className={styles.useCurrentBtn} onClick={() => setComposeEnd(formatTime(previewCurrentTime))}>
+                          Use current
+                        </button>
+                      </div>
+                    </div>
                   </div>
 
                   <p className={styles.composeHint}>
@@ -1097,11 +974,7 @@ export default function ChatPage() {
                   </p>
 
                   <div className={styles.composeActions}>
-                    <button
-                      type="button"
-                      className={styles.actionBtn}
-                      onClick={saveComposeToLibrary}
-                    >
+                    <button type="button" className={styles.actionBtn} onClick={saveComposeToLibrary}>
                       💾 Save to Library
                     </button>
                   </div>
@@ -1129,51 +1002,20 @@ export default function ChatPage() {
         <div className={styles.modalOverlay}>
           <div className={styles.modalContent}>
             <h2 className={styles.modalTitle}>New Message</h2>
-            <input
-              type="text"
-              placeholder="Search users..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className={styles.modalInput}
-            />
-            {selectedUsers.length > 1 && (
-              <input
-                type="text"
-                placeholder="Group Name (Optional)"
-                value={groupName}
-                onChange={(e) => setGroupName(e.target.value)}
-                className={styles.modalInput}
-              />
-            )}
+            <input type="text" placeholder="Search users..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className={styles.modalInput} />
+            {selectedUsers.length > 1 && <input type="text" placeholder="Group Name (Optional)" value={groupName} onChange={(e) => setGroupName(e.target.value)} className={styles.modalInput} />}
             <div className={styles.searchUserList}>
               {allUsers.filter(u => u.username.toLowerCase().includes(searchQuery.toLowerCase())).map(u => (
                 <label key={u.id} className={styles.userCheckboxLabel}>
-                  <input
-                    type="checkbox"
-                    checked={selectedUsers.includes(u.id)}
-                    onChange={(e) =>
-                      e.target.checked
-                        ? setSelectedUsers([...selectedUsers, u.id])
-                        : setSelectedUsers(selectedUsers.filter(id => id !== u.id))
-                    }
-                  />
-                  <img
-                    src={u.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${u.id}`}
-                    className={styles.userRowAvatar}
-                    alt=""
-                  />
+                  <input type="checkbox" checked={selectedUsers.includes(u.id)} onChange={(e) => e.target.checked ? setSelectedUsers([...selectedUsers, u.id]) : setSelectedUsers(selectedUsers.filter(id => id !== u.id))} />
+                  <img src={u.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${u.id}`} className={styles.userRowAvatar} alt="" />
                   <span>{u.username}</span>
                 </label>
               ))}
             </div>
             <div className={styles.modalButtons}>
               <button type="button" onClick={() => setNewChatModalOpen(false)} className={styles.cancelBtn}>Cancel</button>
-              <button
-                type="button"
-                onClick={handleCreateChat}
-                className={styles.confirmBtn}
-                disabled={selectedUsers.length === 0 || isCreatingChat}
-              >
+              <button type="button" onClick={handleCreateChat} className={styles.confirmBtn} disabled={selectedUsers.length === 0 || isCreatingChat}>
                 {isCreatingChat ? 'Creating...' : 'Start Chat'}
               </button>
             </div>
@@ -1182,23 +1024,11 @@ export default function ChatPage() {
       )}
 
       {contextMenu && (
-        <div
-          className={styles.contextMenu}
-          style={{ top: contextMenu.y, left: contextMenu.x }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            className={styles.contextMenuItem}
-            onClick={() => openClipModal(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end, contextMenu.message!.content)}
-          >
+        <div className={styles.contextMenu} style={{ top: contextMenu.y, left: contextMenu.x }} onClick={(e) => e.stopPropagation()}>
+          <button type="button" className={styles.contextMenuItem} onClick={() => openClipModal(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end, contextMenu.message!.content)}>
             ✂️ Clip & Comment
           </button>
-          <button
-            type="button"
-            className={styles.contextMenuItem}
-            onClick={() => openClipModal(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end, contextMenu.message!.content)}
-          >
+          <button type="button" className={styles.contextMenuItem} onClick={() => openClipModal(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end, contextMenu.message!.content)}>
             💾 Save to Library
           </button>
         </div>
@@ -1209,47 +1039,44 @@ export default function ChatPage() {
           <div className={styles.modalContent}>
             <h2 className={styles.modalTitle}>✂️ Clip & Comment</h2>
 
+            {clipMeta?.title && (
+              <div className={styles.modalVideoTitle}>{clipMeta.title}</div>
+            )}
+
+            <div className={styles.composeVideoWrap} style={{ width: '100%' }}>
+              <YouTubePlayer
+                videoId={clipVideoId}
+                start={Number.isFinite(parseTime(clipStart)) ? parseTime(clipStart) : null}
+                end={Number.isFinite(parseTime(clipEnd)) ? parseTime(clipEnd) : null}
+                onTimeUpdate={setClipCurrentTime}
+              />
+            </div>
+
             <div className={styles.timeInputs}>
               <div className={styles.timeField}>
                 <label>Start Time (M:SS)</label>
-                <input
-                  type="text"
-                  value={clipStart}
-                  onChange={(e) => setClipStart(e.target.value)}
-                  className={styles.timeInput}
-                  placeholder="0:00"
-                />
+                <div className={styles.composeTimeInputRow}>
+                  <input type="text" value={clipStart} onChange={(e) => setClipStart(e.target.value)} className={styles.timeInput} placeholder="0:00" />
+                  <button type="button" className={styles.useCurrentBtn} onClick={() => setClipStart(formatTime(clipCurrentTime))}>Use current</button>
+                </div>
               </div>
               <div className={styles.timeField}>
                 <label>End Time (M:SS)</label>
-                <input
-                  type="text"
-                  value={clipEnd}
-                  onChange={(e) => setClipEnd(e.target.value)}
-                  className={styles.timeInput}
-                  placeholder="0:30"
-                />
+                <div className={styles.composeTimeInputRow}>
+                  <input type="text" value={clipEnd} onChange={(e) => setClipEnd(e.target.value)} className={styles.timeInput} placeholder="0:30" />
+                  <button type="button" className={styles.useCurrentBtn} onClick={() => setClipEnd(formatTime(clipCurrentTime))}>Use current</button>
+                </div>
               </div>
             </div>
 
             <div className={styles.modalField}>
               <label>Comment</label>
-              <input
-                type="text"
-                value={clipComment}
-                onChange={(e) => setClipComment(e.target.value)}
-                className={styles.modalInput}
-                placeholder="Bro check this part..."
-              />
+              <input type="text" value={clipComment} onChange={(e) => setClipComment(e.target.value)} className={styles.modalInput} placeholder="Bro check this part..." />
             </div>
 
             <div className={styles.modalField}>
               <label>Save to Section (used when saving to library)</label>
-              <select
-                value={clipSectionId}
-                onChange={(e) => setClipSectionId(e.target.value)}
-                className={styles.modalSelect}
-              >
+              <select value={clipSectionId} onChange={(e) => setClipSectionId(e.target.value)} className={styles.modalSelect}>
                 <option value="">-- Uncategorized --</option>
                 {mySections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
@@ -1272,11 +1099,7 @@ export default function ChatPage() {
               : <img src={activeStory.image_url} className={styles.storyImage} alt="" />}
             <div className={styles.storyHeader}>
               <div className={styles.storyUserInfo}>
-                <img
-                  src={activeStory.profiles?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeStory.user_id}`}
-                  className={styles.storyAvatar}
-                  alt=""
-                />
+                <img src={activeStory.profiles?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeStory.user_id}`} className={styles.storyAvatar} alt="" />
                 <span>{activeStory.profiles?.username}</span>
               </div>
               <button type="button" onClick={() => setActiveStory(null)} className={styles.closeStoryBtn} aria-label="Close story">✕</button>
@@ -1290,11 +1113,7 @@ export default function ChatPage() {
               <div className={styles.storyCommentList}>
                 {storyComments.map(comment => (
                   <div key={comment.id} className={styles.storyCommentItem}>
-                    <img
-                      src={comment.profiles?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${comment.user_id}`}
-                      className={styles.storyCommentAvatar}
-                      alt=""
-                    />
+                    <img src={comment.profiles?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${comment.user_id}`} className={styles.storyCommentAvatar} alt="" />
                     <div>
                       <span className={styles.storyCommentName}>{comment.profiles?.username}</span>
                       <p className={styles.storyCommentText}>{comment.content}</p>
