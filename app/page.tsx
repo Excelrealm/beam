@@ -4,12 +4,15 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import YouTubePlayer from '@/components/YouTubePlayer';
 import ClipRangeSlider from '@/components/ClipRangeSlider';
+import { useMiniPlayer } from '@/components/mini-player';
 import { useRouter } from 'next/navigation';
 import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import styles from './page.module.css';
-import { useVideoMeta } from '@/lib/video-meta';
+import { useVideoMeta, getYouTubeThumbnail } from '@/lib/video-meta';
 
 const supabase = createClient();
+
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😭', '🫡', '🤐', '👌🏻', '😁', '💔', '👀', '✅', '🤞🏼', '🤝', '🙌🏼', '😍', '🕊', '🥳', '😱', '😎', '💪'];
 
 interface Message {
   id: number | string;
@@ -20,6 +23,8 @@ interface Message {
   clip_end: number | null;
   user_id: string;
   conversation_id: number;
+  reactions?: Record<string, string[]> | null;
+  deleted_for_everyone?: boolean | null;
 }
 interface Profile {
   id: string;
@@ -28,6 +33,7 @@ interface Profile {
   show_online?: boolean;
   send_read_receipts?: boolean;
   theme?: string;
+  chat_wallpaper_url?: string | null;
 }
 interface Participant extends Profile {
   last_read_at?: string | null;
@@ -51,7 +57,19 @@ interface Conversation {
   unreadCount?: number;
   lastMessage?: LastMessage | null;
 }
-interface Story { id: number; image_url: string; user_id: string; profiles: { username: string; avatar_url: string }; }
+interface Story {
+  id: number;
+  image_url: string | null;
+  user_id: string;
+  kind?: string | null;
+  video_id?: string | null;
+  clip_start?: number | null;
+  clip_end?: number | null;
+  caption?: string | null;
+  expires_at?: string | null;
+  storage_path?: string | null;
+  profiles: { username: string; avatar_url: string };
+}
 interface StoryComment { id: number; content: string; user_id: string; profiles: { username: string; avatar_url: string }; }
 interface OnlineUser { user_id: string; username: string; }
 
@@ -131,8 +149,48 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
+async function getVideoDuration(file: File): Promise<number> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    v.preload = 'metadata';
+    v.onloadedmetadata = () => {
+      const d = v.duration;
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(d) ? d : 0);
+    };
+    v.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(0);
+    };
+    v.src = url;
+  });
+}
+
+async function captureTabFrame(): Promise<string | null> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) return null;
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    const video = document.createElement('video');
+    video.srcObject = stream;
+    video.muted = true;
+    await video.play();
+    await new Promise((r) => setTimeout(r, 250));
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 1280;
+    canvas.height = video.videoHeight || 720;
+    const ctx = canvas.getContext('2d');
+    if (ctx) ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    stream.getTracks().forEach((t) => t.stop());
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
 export default function ChatPage() {
   const router = useRouter();
+  const { playMini } = useMiniPlayer();
   const [user, setUser] = useState<any>(null);
   const [myProfile, setMyProfile] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -149,7 +207,6 @@ export default function ChatPage() {
   }, []);
   useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current); }, []);
 
-  // Settings
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [theme, setTheme] = useState<string>(() => {
     if (typeof window === 'undefined') return 'dark';
@@ -221,7 +278,6 @@ export default function ChatPage() {
   const [activeStoryLikes, setActiveStoryLikes] = useState<number>(0);
   const [hasLiked, setHasLiked] = useState<boolean>(false);
 
-  // Compose
   const [newMessage, setNewMessage] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
   const [composeStart, setComposeStart] = useState('');
@@ -234,7 +290,6 @@ export default function ChatPage() {
 
   const [mySections, setMySections] = useState<any[]>([]);
 
-  // Unified clip modal
   const [clipModalOpen, setClipModalOpen] = useState(false);
   const [clipVideoId, setClipVideoId] = useState<string | null>(null);
   const [clipStart, setClipStart] = useState('0:00');
@@ -246,9 +301,15 @@ export default function ChatPage() {
 
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; message: Message | null } | null>(null);
 
+  // Snapshot modal
+  const [snapshotTarget, setSnapshotTarget] = useState<{ videoId: string; time: number } | null>(null);
+  const [snapshotNote, setSnapshotNote] = useState('');
+  const [snapshotSaving, setSnapshotSaving] = useState(false);
+
   const previewVideoId = getYouTubeId(videoUrl.trim());
   const previewMeta = useVideoMeta(previewVideoId);
   const clipMeta = useVideoMeta(clipVideoId);
+  const snapshotMeta = useVideoMeta(snapshotTarget?.videoId || null);
 
   const composeStartSec =
     composeStart.trim() === ''
@@ -287,7 +348,6 @@ export default function ChatPage() {
     };
   }, [contextMenu]);
 
-  // Tab title with total unread
   useEffect(() => {
     const total = conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
     if (typeof document !== 'undefined') {
@@ -492,9 +552,12 @@ export default function ChatPage() {
 
   const fetchStories = useCallback(async () => {
     if (!user) return;
+    supabase.rpc('cleanup_expired_stories').then(() => {});
+    const nowIso = new Date().toISOString();
     const { data } = await supabase
       .from('stories')
       .select('*, profiles:profiles!stories_user_id_fkey(username, avatar_url)')
+      .gt('expires_at', nowIso)
       .order('created_at', { ascending: false });
     if (data) setStories(data as any);
   }, [user]);
@@ -508,6 +571,8 @@ export default function ChatPage() {
       }
       setUser(session.user);
       setIsLoading(false);
+
+      fetch('/api/cleanup-stories', { method: 'POST' }).catch(() => {});
 
       supabase.from('profiles').select('*').eq('id', session.user.id).single().then(({ data }) => {
         if (data) {
@@ -529,13 +594,11 @@ export default function ChatPage() {
   useEffect(() => { if (user) fetchConversations(); }, [user, fetchConversations]);
   useEffect(() => { if (user) fetchStories(); }, [user, fetchStories]);
 
-  // Auto mark active conversation read when opened
   useEffect(() => {
     if (!activeConv || !user) return;
     markConversationRead(activeConv.id);
   }, [activeConv?.id, user, markConversationRead]);
 
-  // Auto mark read when a message arrives while chat is visible
   useEffect(() => {
     if (!activeConv || !user) return;
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
@@ -545,7 +608,6 @@ export default function ChatPage() {
     }
   }, [messages.length, activeConv?.id, user, conversations, markConversationRead]);
 
-  // Presence (respects show_online)
   useEffect(() => {
     if (!user || !myProfile) return;
     const channel = supabase.channel('global_presence', { config: { presence: { key: user.id } } });
@@ -573,7 +635,6 @@ export default function ChatPage() {
     return () => { supabase.removeChannel(channel); };
   }, [user, myProfile?.username, myProfile?.show_online]);
 
-  // Realtime profile updates
   useEffect(() => {
     if (!user) return;
 
@@ -628,7 +689,6 @@ export default function ChatPage() {
     return () => { supabase.removeChannel(channel); };
   }, [user]);
 
-  // Realtime: conversation_participants updates for read receipts
   useEffect(() => {
     if (!user) return;
 
@@ -651,7 +711,6 @@ export default function ChatPage() {
     return () => { supabase.removeChannel(channel); };
   }, [user]);
 
-  // Global messages subscription
   useEffect(() => {
     if (!user) return;
 
@@ -667,7 +726,6 @@ export default function ChatPage() {
     return () => { supabase.removeChannel(channel); };
   }, [user, bumpConversationWithMessage]);
 
-  // Active conversation messages
   useEffect(() => {
     if (!activeConv || !user) return;
     const convId = activeConv.id;
@@ -701,6 +759,12 @@ export default function ChatPage() {
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${convId}` }, (payload) => {
         setMessages((current) =>
           current.find((m) => String(m.id) === String(payload.new.id)) ? current : [...current, payload.new as Message]
+        );
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: `conversation_id=eq.${convId}` }, (payload) => {
+        const updated = payload.new as Message;
+        setMessages((current) =>
+          current.map(m => String(m.id) === String(updated.id) ? { ...m, ...updated } : m)
         );
       })
       .subscribe();
@@ -938,6 +1002,48 @@ export default function ChatPage() {
     }
   };
 
+  // Snapshot handlers
+  const openSnapshotModal = (videoId: string, time: number) => {
+    setSnapshotTarget({ videoId, time });
+    setSnapshotNote('');
+  };
+
+  const saveSnapshot = async (useCapture: boolean) => {
+    if (!user || !snapshotTarget) return;
+    let imageDataUrl: string | null = null;
+
+    if (useCapture) {
+      imageDataUrl = await captureTabFrame();
+      if (!imageDataUrl) {
+        alert('Could not capture tab. On mobile this is not supported; use "Save timestamp" instead.');
+        return;
+      }
+    }
+
+    setSnapshotSaving(true);
+    const meta = snapshotMeta;
+    const { error } = await supabase.from('snapshots').insert({
+      user_id: user.id,
+      video_id: snapshotTarget.videoId,
+      timestamp_seconds: Math.floor(snapshotTarget.time),
+      title: meta?.title ?? null,
+      channel: meta?.channel ?? null,
+      thumbnail_url: meta?.thumbnailUrl || getYouTubeThumbnail(snapshotTarget.videoId),
+      image_data_url: imageDataUrl,
+      note: snapshotNote.trim() || null,
+    });
+    setSnapshotSaving(false);
+
+    if (error) {
+      alert(`Failed to save snapshot: ${error.message}`);
+      return;
+    }
+
+    showToast('Snapshot saved to Library → Snapshots');
+    setSnapshotTarget(null);
+    setSnapshotNote('');
+  };
+
   useEffect(() => {
     if (!activeStory || !user) return;
     const fetchStoryData = async () => {
@@ -970,14 +1076,45 @@ export default function ChatPage() {
   const uploadStory = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
     const file = e.target.files[0];
-    const fileExt = file.type.startsWith('video/') ? 'mp4' : 'jpg';
-    const filePath = `${user.id}-${Date.now()}.${fileExt}`;
+
+    if (file.size > 30 * 1024 * 1024) {
+      alert('File too large. Max 30MB for stories.');
+      return;
+    }
+
+    if (file.type.startsWith('video/')) {
+      const dur = await getVideoDuration(file);
+      if (dur > 120) {
+        alert('Story videos must be 2 minutes or shorter.');
+        return;
+      }
+    }
+
+    const fileExt = file.type.startsWith('video/')
+      ? 'mp4'
+      : (file.name.split('.').pop() || 'jpg');
+
+    const filePath = `${user.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.${fileExt}`;
+
     try {
-      await supabase.storage.from('stories').upload(filePath, file);
+      const { error: upErr } = await supabase.storage.from('stories').upload(filePath, file);
+      if (upErr) throw upErr;
+
       const { data } = supabase.storage.from('stories').getPublicUrl(filePath);
-      await supabase.from('stories').insert({ user_id: user.id, image_url: data.publicUrl });
+      const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
+
+      await supabase.from('stories').insert({
+        user_id: user.id,
+        image_url: data.publicUrl,
+        kind: 'media',
+        storage_path: filePath,
+        expires_at: expiresAt,
+      });
+
       fetchStories();
-    } catch (error: any) { alert(error.message); }
+    } catch (error: any) {
+      alert(error.message);
+    }
   };
 
   const toggleLike = async () => {
@@ -1092,9 +1229,73 @@ export default function ChatPage() {
     setClipModalOpen(false);
   };
 
+  const toggleReaction = async (msg: Message, emoji: string) => {
+    if (!user || typeof msg.id === 'string') return;
+    const current = msg.reactions || {};
+    const list = current[emoji] || [];
+    const has = list.includes(user.id);
+    const nextList = has ? list.filter(id => id !== user.id) : [...list, user.id];
+    const nextReactions = { ...current };
+    if (nextList.length === 0) delete nextReactions[emoji];
+    else nextReactions[emoji] = nextList;
+
+    setMessages(prev => prev.map(m => String(m.id) === String(msg.id) ? { ...m, reactions: nextReactions } : m));
+
+    const { error } = await supabase
+      .from('messages')
+      .update({ reactions: nextReactions })
+      .eq('id', msg.id);
+
+    if (error) console.error('Reaction update failed:', error);
+  };
+
+  const deleteMessage = async (msg: Message) => {
+    if (!user || typeof msg.id === 'string') return;
+    if (msg.user_id !== user.id) {
+      alert('You can only delete your own messages.');
+      return;
+    }
+    if (!confirm('Delete this message for everyone?')) return;
+
+    setContextMenu(null);
+    setMessages(prev => prev.map(m => String(m.id) === String(msg.id) ? {
+      ...m,
+      deleted_for_everyone: true,
+      content: null,
+      video_id: null,
+      clip_start: null,
+      clip_end: null,
+      reactions: {},
+    } : m));
+
+    const { error } = await supabase
+      .from('messages')
+      .update({
+        deleted_for_everyone: true,
+        content: null,
+        video_id: null,
+        clip_start: null,
+        clip_end: null,
+        reactions: {},
+      })
+      .eq('id', msg.id);
+
+    if (error) {
+      alert(`Failed to delete: ${error.message}`);
+    } else {
+      showToast('Message deleted');
+    }
+  };
+
+  const copyClipLink = async (msg: Message) => {
+    setContextMenu(null);
+    const ok = await copyText(`${window.location.origin}/c/${msg.id}`);
+    showToast(ok ? 'Clip link copied!' : 'Could not copy');
+  };
+
   const openContextMenu = (x: number, y: number, message: Message) => {
     const menuWidth = 230;
-    const menuHeight = 110;
+    const menuHeight = 180;
     const safeX = Math.min(x, window.innerWidth - menuWidth - 12);
     const safeY = Math.min(y, window.innerHeight - menuHeight - 12);
     setContextMenu({ x: Math.max(8, safeX), y: Math.max(8, safeY), message });
@@ -1315,72 +1516,145 @@ export default function ChatPage() {
           )}
         </header>
 
-        <div className={styles.chatArea}>
+        <div
+          className={styles.chatArea}
+          style={
+            myProfile?.chat_wallpaper_url
+              ? {
+                  backgroundImage: `linear-gradient(rgba(9,9,11,0.72), rgba(9,9,11,0.72)), url(${myProfile.chat_wallpaper_url})`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                }
+              : undefined
+          }
+        >
           {messages.map((msg) => {
             const isMe = msg.user_id === user?.id;
             const isClip = msg.clip_start !== null && msg.clip_end !== null;
             const sender = activeConv?.participants.find(p => p.id === msg.user_id);
             const readStatus = getReadStatus(msg);
+            const reactions = msg.reactions || {};
+            const reactionEntries = Object.entries(reactions).filter(([, ids]) => Array.isArray(ids) && ids.length > 0);
+
             return (
               <div
                 key={msg.id}
                 className={`${styles.messageRow} ${isMe ? styles.messageRowMe : styles.messageRowOther}`}
                 onContextMenu={(e) => {
-                  if (!msg.video_id) return;
                   e.preventDefault();
                   openContextMenu(e.clientX, e.clientY, msg);
                 }}
               >
                 {!isMe && activeConv?.is_group && <span className={styles.senderName}>{sender?.username || 'User'}</span>}
-                <div className={`${styles.bubble} ${isMe ? styles.bubbleMe : styles.bubbleOther} ${msg.video_id ? styles.bubbleVideo : ''}`}>
-                  {msg.video_id && (
-                    <>
-                      <div className={styles.videoContainer}>
-                        <YouTubePlayer
-                          videoId={msg.video_id}
-                          start={msg.clip_start}
-                          end={msg.clip_end}
-                          clipLabel={isClip ? `${formatTime(msg.clip_start!)} - ${formatTime(msg.clip_end!)}` : null}
-                        />
-                        <button
-                          type="button"
-                          className={styles.menuTrigger}
-                          aria-label="Video options"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            openContextMenu(rect.left, rect.bottom + 6, msg);
-                          }}
-                        >
-                          ⋮
-                        </button>
+
+                {msg.deleted_for_everyone ? (
+                  <div className={`${styles.bubble} ${isMe ? styles.bubbleMe : styles.bubbleOther} ${styles.deletedBubble}`}>
+                    <p className={styles.deletedText}>🚫 This message was deleted</p>
+                  </div>
+                ) : (
+                  <div className={`${styles.bubble} ${isMe ? styles.bubbleMe : styles.bubbleOther} ${msg.video_id ? styles.bubbleVideo : ''}`}>
+                    {msg.video_id && (
+                      <>
+                        <div className={styles.videoContainer}>
+                          <YouTubePlayer
+                            videoId={msg.video_id}
+                            start={msg.clip_start}
+                            end={msg.clip_end}
+                            clipLabel={isClip ? `${formatTime(msg.clip_start!)} - ${formatTime(msg.clip_end!)}` : null}
+                            showSnapshotButton
+                            onSnapshot={(t) => openSnapshotModal(msg.video_id!, t)}
+                          />
+                          <button
+                            type="button"
+                            className={styles.menuTrigger}
+                            aria-label="Video options"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              openContextMenu(rect.left, rect.bottom + 6, msg);
+                            }}
+                          >
+                            ⋮
+                          </button>
+                        </div>
+                        <div className={styles.videoActions}>
+                          <button
+                            type="button"
+                            className={styles.actionBtn}
+                            onClick={(e) => { e.stopPropagation(); openClipModal(msg.video_id!, msg.clip_start, msg.clip_end, msg.content); }}
+                          >
+                            ✂️ Clip & Comment
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.actionBtn}
+                            onClick={(e) => { e.stopPropagation(); openClipModal(msg.video_id!, msg.clip_start, msg.clip_end, msg.content); }}
+                          >
+                            💾 Save to Library
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.actionBtn}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              playMini({ videoId: msg.video_id!, start: msg.clip_start, end: msg.clip_end, title: 'Beam mini player' });
+                            }}
+                          >
+                            🖼️ Dock
+                          </button>
+                        </div>
+                      </>
+                    )}
+                    {msg.content && (
+                      <div className={msg.video_id ? styles.videoCaption : styles.textContent}>
+                        {isClip && <span className={styles.clipBadge}>{formatTime(msg.clip_start!)} - {formatTime(msg.clip_end!)}</span>}
+                        <p>{msg.content}</p>
                       </div>
-                      <div className={styles.videoActions}>
-                        <button
-                          type="button"
-                          className={styles.actionBtn}
-                          onClick={(e) => { e.stopPropagation(); openClipModal(msg.video_id!, msg.clip_start, msg.clip_end, msg.content); }}
-                        >
-                          ✂️ Clip & Comment
-                        </button>
-                        <button
-                          type="button"
-                          className={styles.actionBtn}
-                          onClick={(e) => { e.stopPropagation(); openClipModal(msg.video_id!, msg.clip_start, msg.clip_end, msg.content); }}
-                        >
-                          💾 Save to Library
-                        </button>
-                      </div>
-                    </>
-                  )}
-                  {msg.content && (
-                    <div className={msg.video_id ? styles.videoCaption : styles.textContent}>
-                      {isClip && <span className={styles.clipBadge}>{formatTime(msg.clip_start!)} - {formatTime(msg.clip_end!)}</span>}
-                      <p>{msg.content}</p>
+                    )}
+                  </div>
+                )}
+
+                {!msg.deleted_for_everyone && (
+                  <div className={styles.reactionsArea}>
+                    <div className={styles.quickReactions}>
+                      {QUICK_REACTIONS.map(emoji => {
+                        const active = (reactions[emoji] || []).includes(user?.id);
+                        return (
+                          <button
+                            key={emoji}
+                            type="button"
+                            className={`${styles.quickReactBtn} ${active ? styles.quickReactBtnActive : ''}`}
+                            onClick={(e) => { e.stopPropagation(); toggleReaction(msg, emoji); }}
+                            title={`React ${emoji}`}
+                          >
+                            {emoji}
+                          </button>
+                        );
+                      })}
                     </div>
-                  )}
-                </div>
-                {isMe && readStatus && (
+
+                    {reactionEntries.length > 0 && (
+                      <div className={styles.reactionPills}>
+                        {reactionEntries.map(([emoji, ids]) => {
+                          const mine = ids.includes(user?.id);
+                          return (
+                            <button
+                              key={emoji}
+                              type="button"
+                              className={`${styles.reactionPill} ${mine ? styles.reactionPillMine : ''}`}
+                              onClick={(e) => { e.stopPropagation(); toggleReaction(msg, emoji); }}
+                            >
+                              <span>{emoji}</span>
+                              <span className={styles.reactionCount}>{ids.length}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {isMe && readStatus && !msg.deleted_for_everyone && (
                   <div className={styles.messageMeta}>
                     <span className={`${styles.seenText} ${readStatus.seen ? styles.seenTextSeen : ''}`}>
                       {readStatus.text}
@@ -1421,6 +1695,9 @@ export default function ChatPage() {
                         videoId={previewVideoId}
                         start={previewStartSec}
                         end={previewEndSec}
+                        showClipHint={previewDuration === 0}
+                        showSnapshotButton
+                        onSnapshot={(t) => openSnapshotModal(previewVideoId, t)}
                         onTimeUpdate={setPreviewCurrentTime}
                         onDurationChange={setPreviewDuration}
                       />
@@ -1472,7 +1749,7 @@ export default function ChatPage() {
 
                       <div className={styles.composeBottomRow}>
                         <p className={styles.composeHint}>
-                          Leave times blank to send the full video, or set Start/End to send a clip.
+                          ▶ Click the video to play and load the timeline, or type Start/End manually. Leave blank to send full video.
                         </p>
                         <button type="button" className={styles.actionBtn} onClick={saveComposeToLibrary}>
                           💾 Save to Library
@@ -1500,7 +1777,6 @@ export default function ChatPage() {
         )}
       </main>
 
-      {/* SETTINGS MODAL */}
       {settingsOpen && (
         <div className={styles.modalOverlay} onClick={() => setSettingsOpen(false)}>
           <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
@@ -1573,6 +1849,18 @@ export default function ChatPage() {
                   </button>
                 ))}
               </div>
+
+              {myProfile?.chat_wallpaper_url && (
+                <div className={styles.settingsRow}>
+                  <div className={styles.settingsRowText}>
+                    <span>Chat wallpaper</span>
+                    <small>Custom background set from a snapshot</small>
+                  </div>
+                  <button type="button" className={styles.cancelBtn} onClick={() => updateProfileField('chat_wallpaper_url', null)}>
+                    Clear
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className={styles.settingsSection}>
@@ -1597,6 +1885,70 @@ export default function ChatPage() {
             <div className={styles.settingsFooter}>
               <button type="button" onClick={() => supabase.auth.signOut()} className={`${styles.navBtn} ${styles.navBtnLogout}`}>
                 🚪 Log Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {snapshotTarget && (
+        <div className={styles.modalOverlay} onClick={() => { if (!snapshotSaving) { setSnapshotTarget(null); setSnapshotNote(''); } }}>
+          <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
+            <h2 className={styles.modalTitle}>📸 Save Snapshot</h2>
+
+            <div className={styles.snapshotPreview}>
+              <img
+                src={snapshotMeta?.thumbnailUrl || getYouTubeThumbnail(snapshotTarget.videoId)}
+                alt=""
+                className={styles.snapshotPreviewImg}
+              />
+              <span className={styles.snapshotPreviewTime}>{formatTime(snapshotTarget.time)}</span>
+            </div>
+
+            {snapshotMeta?.title && (
+              <div className={styles.modalVideoTitle}>{snapshotMeta.title}</div>
+            )}
+
+            <div className={styles.modalField}>
+              <label>Note (optional)</label>
+              <input
+                type="text"
+                value={snapshotNote}
+                onChange={(e) => setSnapshotNote(e.target.value)}
+                className={styles.modalInput}
+                placeholder="e.g., great explanation here"
+              />
+            </div>
+
+            <p className={styles.composeHint}>
+              Save a timestamp snapshot (clickable, zero storage) or capture the actual current tab as a PNG
+              (desktop browsers only, asks permission).
+            </p>
+
+            <div className={styles.modalButtons}>
+              <button
+                type="button"
+                className={styles.cancelBtn}
+                onClick={() => { setSnapshotTarget(null); setSnapshotNote(''); }}
+                disabled={snapshotSaving}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                onClick={() => saveSnapshot(true)}
+                disabled={snapshotSaving}
+              >
+                🖥️ Capture tab (PNG)
+              </button>
+              <button
+                type="button"
+                className={styles.confirmBtn}
+                onClick={() => saveSnapshot(false)}
+                disabled={snapshotSaving}
+              >
+                {snapshotSaving ? 'Saving...' : 'Save timestamp'}
               </button>
             </div>
           </div>
@@ -1628,14 +1980,29 @@ export default function ChatPage() {
         </div>
       )}
 
-      {contextMenu && (
+      {contextMenu && contextMenu.message && (
         <div className={styles.contextMenu} style={{ top: contextMenu.y, left: contextMenu.x }} onClick={(e) => e.stopPropagation()}>
-          <button type="button" className={styles.contextMenuItem} onClick={() => openClipModal(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end, contextMenu.message!.content)}>
-            ✂️ Clip & Comment
-          </button>
-          <button type="button" className={styles.contextMenuItem} onClick={() => openClipModal(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end, contextMenu.message!.content)}>
-            💾 Save to Library
-          </button>
+          {contextMenu.message.video_id && !contextMenu.message.deleted_for_everyone && (
+            <>
+              <button type="button" className={styles.contextMenuItem} onClick={() => openClipModal(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end, contextMenu.message!.content)}>
+                ✂️ Clip & Comment
+              </button>
+              <button type="button" className={styles.contextMenuItem} onClick={() => openClipModal(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end, contextMenu.message!.content)}>
+                💾 Save to Library
+              </button>
+              <button type="button" className={styles.contextMenuItem} onClick={() => { playMini({ videoId: contextMenu.message!.video_id!, start: contextMenu.message!.clip_start, end: contextMenu.message!.clip_end, title: 'Beam mini player' }); setContextMenu(null); }}>
+                🖼️ Open in Mini Player
+              </button>
+              <button type="button" className={styles.contextMenuItem} onClick={() => copyClipLink(contextMenu.message!)}>
+                🔗 Copy Clip Link
+              </button>
+            </>
+          )}
+          {contextMenu.message.user_id === user?.id && !contextMenu.message.deleted_for_everyone && (
+            <button type="button" className={`${styles.contextMenuItem} ${styles.contextMenuDanger}`} onClick={() => deleteMessage(contextMenu.message!)}>
+              🗑️ Delete Message
+            </button>
+          )}
         </div>
       )}
 
@@ -1653,6 +2020,9 @@ export default function ChatPage() {
                 videoId={clipVideoId}
                 start={clipStartSec}
                 end={clipEndSec}
+                showClipHint={clipDuration === 0}
+                showSnapshotButton
+                onSnapshot={(t) => openSnapshotModal(clipVideoId, t)}
                 onTimeUpdate={setClipCurrentTime}
                 onDurationChange={setClipDuration}
               />
@@ -1710,9 +2080,25 @@ export default function ChatPage() {
       {activeStory && (
         <div className={`${styles.modalOverlay} ${styles.storyOverlay}`} onClick={() => setActiveStory(null)}>
           <div className={styles.storyViewerContainer} onClick={(e) => e.stopPropagation()}>
-            {activeStory.image_url.match(/\.(mp4|webm|ogg)$/i)
-              ? <video src={activeStory.image_url} className={styles.storyImage} autoPlay loop controls playsInline />
-              : <img src={activeStory.image_url} className={styles.storyImage} alt="" />}
+            {activeStory.kind === 'youtube' && activeStory.video_id ? (
+              <div className={styles.storyYoutubeWrap}>
+                <YouTubePlayer
+                  key={activeStory.id}
+                  videoId={activeStory.video_id}
+                  start={activeStory.clip_start ?? 0}
+                  end={activeStory.clip_end ?? null}
+                  stopAtEnd={true}
+                  autoPlay={true}
+                />
+              </div>
+            ) : activeStory.image_url ? (
+              activeStory.image_url.match(/\.(mp4|webm|ogg)$/i) ? (
+                <video src={activeStory.image_url} className={styles.storyImage} autoPlay loop controls playsInline />
+              ) : (
+                <img src={activeStory.image_url} className={styles.storyImage} alt="" />
+              )
+            ) : null}
+
             <div className={styles.storyHeader}>
               <div className={styles.storyUserInfo}>
                 <img src={activeStory.profiles?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeStory.user_id}`} className={styles.storyAvatar} alt="" />

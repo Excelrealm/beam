@@ -212,6 +212,27 @@
   cursor: pointer;
 }
 
+.cardActions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+
+.storyBtn {
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  color: #93c5fd;
+  border-radius: 8px;
+  padding: 7px 9px;
+  cursor: pointer;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.storyBtn:hover { background: rgba(59, 130, 246, 0.22); }
+
 .deleteBtn {
   background: rgba(239, 68, 68, 0.1);
   border: 1px solid rgba(239, 68, 68, 0.25);
@@ -221,6 +242,121 @@
   cursor: pointer;
   flex-shrink: 0;
 }
+
+/* SNAPSHOT CARD */
+.snapshotCard {
+  background: #18181b;
+  border: 1px solid #27272a;
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.2s, transform 0.2s;
+}
+.snapshotCard:hover {
+  border-color: #3f3f46;
+  transform: translateY(-2px);
+}
+
+.snapshotImageWrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+
+.snapshotImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.snapshotTime {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #93c5fd;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.snapshotFooter {
+  padding: 12px 14px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid #27272a;
+}
+
+.snapshotTitle {
+  margin: 0 0 4px 0;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #f4f4f5;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.snapshotNote {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #a1a1aa;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.dotsBtn {
+  background: #09090b;
+  border: 1px solid #27272a;
+  color: #e4e4e7;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+.dotsBtn:hover { background: #27272a; }
+
+/* CONTEXT MENU */
+.contextMenu {
+  position: fixed;
+  z-index: 300;
+  background: #0f0f12;
+  border: 1px solid #27272a;
+  border-radius: 12px;
+  padding: 6px;
+  min-width: 210px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.contextMenuItem {
+  background: transparent;
+  border: none;
+  color: #f4f4f5;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.contextMenuItem:hover { background: #27272a; }
+
+.contextMenuItemDanger { color: #f87171; }
+.contextMenuItemDanger:hover { background: rgba(239, 68, 68, 0.14); }
 
 /* MODAL */
 .modalOverlay {
@@ -251,7 +387,6 @@
   gap: 12px;
 }
 
-/* CRITICAL: stop modal children from shrinking vertically */
 .modalContent > * {
   flex-shrink: 0;
   min-width: 0;

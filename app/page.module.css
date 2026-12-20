@@ -1231,3 +1231,116 @@
   .storyViewerContainer { width: 100%; height: 100%; border-radius: 0; }
   .themeGrid { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Reactions */
+.reactionsArea {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  align-items: inherit;
+}
+.messageRowMe .reactionsArea { align-items: flex-end; }
+
+.quickReactions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.quickReactBtn {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: transform 0.1s, border-color 0.15s;
+  line-height: 1.4;
+}
+.quickReactBtn:hover { transform: scale(1.08); border-color: var(--accent); }
+.quickReactBtnActive {
+  background: var(--accent-soft-bg);
+  border-color: var(--accent);
+}
+
+.reactionPills {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.reactionPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.78rem;
+  cursor: pointer;
+  color: var(--text);
+}
+.reactionPillMine {
+  background: var(--accent-soft-bg);
+  border-color: var(--accent);
+}
+.reactionCount {
+  font-size: 0.7rem;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+/* Deleted message */
+.deletedBubble {
+  opacity: 0.7;
+  font-style: italic;
+}
+.deletedText {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+/* Context menu danger */
+.contextMenuDanger {
+  color: #f87171 !important;
+}
+.contextMenuDanger:hover {
+  background: rgba(239, 68, 68, 0.14) !important;
+}
+
+/* Snapshot modal preview */
+.snapshotPreview {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #000;
+}
+
+.snapshotPreviewImg {
+  width: 100%;
+  display: block;
+}
+
+.snapshotPreviewTime {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #93c5fd;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+/* YouTube story viewer wrapper */
+.storyYoutubeWrap {
+  width: 100%;
+  padding: 16px 12px;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

@@ -12,6 +12,10 @@ interface YouTubePlayerProps {
   clipLabel?: string | null;
   title?: string | null;
   channel?: string | null;
+  showClipHint?: boolean;
+  autoPlay?: boolean;
+  showSnapshotButton?: boolean;
+  onSnapshot?: (seconds: number) => void;
   onTimeUpdate?: (seconds: number) => void;
   onDurationChange?: (seconds: number) => void;
   onReady?: () => void;
@@ -60,11 +64,15 @@ export default function YouTubePlayer({
   clipLabel,
   title,
   channel,
+  showClipHint = false,
+  autoPlay = false,
+  showSnapshotButton = false,
+  onSnapshot,
   onTimeUpdate,
   onDurationChange,
   onReady,
 }: YouTubePlayerProps) {
-  const [playing, setPlaying] = useState(false);
+  const [playing, setPlaying] = useState(autoPlay);
   const meta = useVideoMeta(videoId);
 
   const titleText = title ?? meta?.title ?? null;
@@ -91,7 +99,9 @@ export default function YouTubePlayer({
   useEffect(() => { onDurationChangeRef.current = onDurationChange; }, [onDurationChange]);
   useEffect(() => { onReadyRef.current = onReady; }, [onReady]);
 
-  useEffect(() => { setPlaying(false); }, [videoId]);
+  useEffect(() => {
+    setPlaying(autoPlay);
+  }, [videoId, autoPlay]);
 
   const clearIntervalSafe = () => {
     if (intervalRef.current !== null) {
@@ -114,7 +124,7 @@ export default function YouTubePlayer({
         if (!container) return;
 
         const playerVars: any = {
-          autoplay: 1,
+          autoplay: autoPlay ? 1 : 1,
           controls: 1,
           rel: 0,
           modestbranding: 1,
@@ -190,7 +200,7 @@ export default function YouTubePlayer({
       try { playerRef.current?.destroy?.(); } catch { /* ignore */ }
       playerRef.current = null;
     };
-  }, [playing, videoId, playerId]);
+  }, [playing, videoId, playerId, autoPlay]);
 
   if (!playing) {
     return (
@@ -212,6 +222,11 @@ export default function YouTubePlayer({
         />
 
         {clipLabel && <div className={styles.clipPill}>{clipLabel}</div>}
+
+        {showClipHint && (
+          <div className={styles.playToClipHint}>▶ Play to load clip slider</div>
+        )}
+
         <div className={styles.playButton}>▶</div>
 
         {(titleText || channelText) && (
@@ -227,6 +242,21 @@ export default function YouTubePlayer({
   return (
     <div className={styles.playerWrapper}>
       <div id={playerId} className={styles.playerHost} />
+
+      {showSnapshotButton && onSnapshot && (
+        <button
+          type="button"
+          className={styles.snapshotBtn}
+          onClick={(e) => {
+            e.stopPropagation();
+            const p = playerRef.current;
+            const t = p && typeof p.getCurrentTime === 'function' ? p.getCurrentTime() : 0;
+            onSnapshot(typeof t === 'number' ? t : 0);
+          }}
+        >
+          📸
+        </button>
+      )}
     </div>
   );
 }
