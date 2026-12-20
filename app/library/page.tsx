@@ -79,6 +79,11 @@ export default function LibraryPage() {
         ? parseTime(newEnd)
         : null;
 
+  const previewClipLabel =
+    newStartSec !== null && newEndSec !== null
+      ? `${formatTime(newStartSec)} - ${formatTime(newEndSec)}`
+      : null;
+
   useEffect(() => {
     setPreviewCurrentTime(0);
     setPreviewDuration(0);
@@ -275,6 +280,9 @@ export default function LibraryPage() {
               <div className={styles.previewWrap}>
                 <YouTubePlayer
                   videoId={previewVideoId}
+                  start={newStartSec}
+                  end={newEndSec}
+                  clipLabel={previewClipLabel}
                   onTimeUpdate={setPreviewCurrentTime}
                   onDurationChange={setPreviewDuration}
                 />
@@ -282,9 +290,7 @@ export default function LibraryPage() {
             )}
 
             {previewMeta?.title && (
-              <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#f4f4f5' }}>
-                {previewMeta.title}
-              </div>
+              <div className={styles.previewTitle}>{previewMeta.title}</div>
             )}
 
             {previewVideoId && (
@@ -341,7 +347,7 @@ export default function LibraryPage() {
               </div>
             </div>
             <p className={styles.modalHint}>
-              Leave both time fields blank to save the whole video, or fill both to save only a clipped part.
+              Click the video above to play and load its timeline. Leave both time fields blank to save the whole video, or fill both to save a clipped part.
             </p>
 
             <div className={styles.modalField}>

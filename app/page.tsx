@@ -21,7 +21,25 @@ interface Message {
   conversation_id: number;
 }
 interface Profile { id: string; username: string; avatar_url: string; }
-interface Conversation { id: number; name: string | null; is_group: boolean; invite_code: string; participants: Profile[]; }
+interface LastMessage {
+  content: string | null;
+  videoId: string | null;
+  clipStart: number | null;
+  clipEnd: number | null;
+  createdAt: string | null;
+  userId: string | null;
+}
+interface Conversation {
+  id: number;
+  name: string | null;
+  is_group: boolean;
+  invite_code: string;
+  created_at?: string;
+  participants: Profile[];
+  lastReadAt?: string | null;
+  unreadCount?: number;
+  lastMessage?: LastMessage | null;
+}
 interface Story { id: number; image_url: string; user_id: string; profiles: { username: string; avatar_url: string }; }
 interface StoryComment { id: number; content: string; user_id: string; profiles: { username: string; avatar_url: string }; }
 interface OnlineUser { user_id: string; username: string; }
@@ -32,6 +50,21 @@ function formatTime(seconds: number) {
   const s = Math.floor(seconds % 60);
   if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function formatRelativeTime(iso: string | null | undefined) {
+  if (!iso) return '';
+  const d = new Date(iso).getTime();
+  if (!Number.isFinite(d)) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - d) / 1000));
+  if (diffSec < 60) return 'now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d`;
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 function parseTime(timeStr: string) {
@@ -117,6 +150,12 @@ export default function ChatPage() {
   const [activeConv, setActiveConv] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
 
+  const activeConvRef = useRef<Conversation | null>(null);
+  const isMobileChatOpenRef = useRef(false);
+
+  useEffect(() => { activeConvRef.current = activeConv; }, [activeConv]);
+  useEffect(() => { isMobileChatOpenRef.current = isMobileChatOpen; }, [isMobileChatOpen]);
+
   const [newChatModalOpen, setNewChatModalOpen] = useState(false);
   const [allUsers, setAllUsers] = useState<Profile[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -197,12 +236,93 @@ export default function ChatPage() {
     };
   }, [contextMenu]);
 
+  // Tab title with total unread
+  useEffect(() => {
+    const total = conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+    if (typeof document !== 'undefined') {
+      document.title = total > 0 ? `(${total}) Beam` : 'Beam';
+    }
+  }, [conversations]);
+
+  const isChatVisibleNow = useCallback((convId: number) => {
+    if (typeof document === 'undefined' || document.visibilityState !== 'visible') return false;
+    if (activeConvRef.current?.id !== convId) return false;
+    if (typeof window !== 'undefined' && window.innerWidth <= 960) {
+      return isMobileChatOpenRef.current;
+    }
+    return true;
+  }, []);
+
+  const markConversationRead = useCallback(async (convId: number) => {
+    if (!user) return;
+    const nowIso = new Date().toISOString();
+    setConversations(prev =>
+      prev.map(c => (c.id === convId ? { ...c, unreadCount: 0, lastReadAt: nowIso } : c))
+    );
+    try {
+      await supabase
+        .from('conversation_participants')
+        .update({ last_read_at: nowIso })
+        .eq('conversation_id', convId)
+        .eq('user_id', user.id);
+    } catch {
+      // ignore network errors — local state already updated
+    }
+  }, [user]);
+
+  const bumpConversationWithMessage = useCallback((newMsg: Message) => {
+    if (!user) return;
+    setConversations(prev => {
+      const exists = prev.find(c => c.id === newMsg.conversation_id);
+      if (!exists) {
+        // New conversation we weren't tracking yet — refetch from server
+        fetchConversationsRef.current?.();
+        return prev;
+      }
+
+      const isMine = newMsg.user_id === user.id;
+      const viewing = isChatVisibleNow(newMsg.conversation_id);
+
+      const updated = prev.map(c => {
+        if (c.id !== newMsg.conversation_id) return c;
+        const nextUnread = isMine || viewing ? 0 : (c.unreadCount || 0) + 1;
+        return {
+          ...c,
+          unreadCount: nextUnread,
+          lastMessage: {
+            content: newMsg.content,
+            videoId: newMsg.video_id,
+            clipStart: newMsg.clip_start,
+            clipEnd: newMsg.clip_end,
+            createdAt: new Date().toISOString(),
+            userId: newMsg.user_id,
+          },
+        };
+      });
+
+      const target = updated.find(c => c.id === newMsg.conversation_id);
+      if (!target) return updated;
+      const rest = updated.filter(c => c.id !== newMsg.conversation_id);
+      return [target, ...rest];
+    });
+
+    if (isChatVisibleNow(newMsg.conversation_id) && newMsg.user_id !== user.id) {
+      markConversationRead(newMsg.conversation_id);
+    }
+  }, [user, isChatVisibleNow, markConversationRead]);
+
+  const fetchConversationsRef = useRef<(() => void) | null>(null);
+
   const fetchConversations = useCallback(async () => {
     if (!user) return;
-    const { data, error } = await supabase
-      .from('conversations')
-      .select(`id, name, is_group, invite_code, created_at, conversation_participants (user_id, profiles (id, username, avatar_url))`)
-      .order('created_at', { ascending: false });
+
+    const [{ data, error }, { data: summaries }] = await Promise.all([
+      supabase
+        .from('conversations')
+        .select(`id, name, is_group, invite_code, created_at, conversation_participants (user_id, profiles (id, username, avatar_url))`)
+        .order('created_at', { ascending: false }),
+      supabase.rpc('get_conversation_summaries'),
+    ]);
 
     if (error) {
       console.error("Error fetching conversations:", error);
@@ -210,13 +330,50 @@ export default function ChatPage() {
     }
 
     if (data) {
-      const formattedConvs: Conversation[] = data.map((c: any) => ({
-        id: c.id,
-        name: c.name,
-        is_group: c.is_group,
-        invite_code: c.invite_code,
-        participants: c.conversation_participants.map((p: any) => p.profiles).filter(Boolean),
-      }));
+      const summaryMap = new Map<number, any>();
+      if (Array.isArray(summaries)) {
+        summaries.forEach((s: any) => summaryMap.set(Number(s.conversation_id), s));
+      }
+
+      const formattedConvs: Conversation[] = data.map((c: any) => {
+        const sum = summaryMap.get(Number(c.id));
+        const hasLast = sum && (sum.last_message_at || sum.last_message_content || sum.last_message_video_id);
+        return {
+          id: c.id,
+          name: c.name,
+          is_group: c.is_group,
+          invite_code: c.invite_code,
+          created_at: c.created_at,
+          participants: c.conversation_participants.map((p: any) => p.profiles).filter(Boolean),
+          lastReadAt: sum?.last_read_at ?? null,
+          unreadCount: Number(sum?.unread_count ?? 0),
+          lastMessage: hasLast
+            ? {
+                content: sum.last_message_content ?? null,
+                videoId: sum.last_message_video_id ?? null,
+                clipStart: sum.last_message_clip_start ?? null,
+                clipEnd: sum.last_message_clip_end ?? null,
+                createdAt: sum.last_message_at ?? null,
+                userId: sum.last_message_user_id ?? null,
+              }
+            : null,
+        };
+      });
+
+      // Sort by most recent activity (last message time, fallback conversation created_at)
+      formattedConvs.sort((a, b) => {
+        const ta = a.lastMessage?.createdAt
+          ? new Date(a.lastMessage.createdAt).getTime()
+          : a.created_at
+            ? new Date(a.created_at).getTime()
+            : 0;
+        const tb = b.lastMessage?.createdAt
+          ? new Date(b.lastMessage.createdAt).getTime()
+          : b.created_at
+            ? new Date(b.created_at).getTime()
+            : 0;
+        return tb - ta;
+      });
 
       setConversations(formattedConvs);
 
@@ -253,6 +410,10 @@ export default function ChatPage() {
     }
   }, [user]);
 
+  useEffect(() => {
+    fetchConversationsRef.current = fetchConversations;
+  }, [fetchConversations]);
+
   const fetchStories = useCallback(async () => {
     if (!user) return;
     const { data } = await supabase
@@ -286,6 +447,22 @@ export default function ChatPage() {
   useEffect(() => { if (user) fetchConversations(); }, [user, fetchConversations]);
   useEffect(() => { if (user) fetchStories(); }, [user, fetchStories]);
 
+  // Auto mark active conversation read when opened
+  useEffect(() => {
+    if (!activeConv || !user) return;
+    markConversationRead(activeConv.id);
+  }, [activeConv?.id, user, markConversationRead]);
+
+  // Auto mark read when a message arrives while chat is visible
+  useEffect(() => {
+    if (!activeConv || !user) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    const current = conversations.find(c => c.id === activeConv.id);
+    if (current && (current.unreadCount || 0) > 0) {
+      markConversationRead(activeConv.id);
+    }
+  }, [messages.length, activeConv?.id, user, conversations, markConversationRead]);
+
   useEffect(() => {
     if (!user || !myProfile) return;
     const channel = supabase.channel('global_presence', { config: { presence: { key: user.id } } });
@@ -309,6 +486,7 @@ export default function ChatPage() {
     return () => { supabase.removeChannel(channel); };
   }, [user, myProfile]);
 
+  // Realtime profile updates
   useEffect(() => {
     if (!user) return;
 
@@ -357,6 +535,23 @@ export default function ChatPage() {
     return () => { supabase.removeChannel(channel); };
   }, [user]);
 
+  // Global messages subscription — updates sidebar unread counts & last message for ANY conversation
+  useEffect(() => {
+    if (!user) return;
+
+    const channel = supabase
+      .channel('global-messages-realtime')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
+        const newMsg = payload.new as Message;
+        if (!newMsg || !newMsg.conversation_id) return;
+        bumpConversationWithMessage(newMsg);
+      })
+      .subscribe();
+
+    return () => { supabase.removeChannel(channel); };
+  }, [user, bumpConversationWithMessage]);
+
+  // Active conversation messages fetch + subscription
   useEffect(() => {
     if (!activeConv || !user) return;
     const convId = activeConv.id;
@@ -407,10 +602,13 @@ export default function ChatPage() {
       if (document.visibilityState !== 'visible' || !user) return;
       fetchConversations();
       fetchStories();
+      if (activeConvRef.current) {
+        markConversationRead(activeConvRef.current.id);
+      }
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [user, fetchConversations, fetchStories]);
+  }, [user, fetchConversations, fetchStories, markConversationRead]);
 
   const openNewChatModal = async () => {
     setNewChatModalOpen(true);
@@ -466,6 +664,8 @@ export default function ChatPage() {
           is_group: newConv.is_group,
           invite_code: newConv.invite_code,
           participants: newConv.conversation_participants.map((p: any) => p.profiles).filter(Boolean),
+          unreadCount: 0,
+          lastMessage: null,
         });
         setIsMobileChatOpen(true);
       }
@@ -551,6 +751,7 @@ export default function ChatPage() {
         const exists = withoutTemp.some(m => String(m.id) === String(data.id));
         return exists ? withoutTemp : [...withoutTemp, data];
       });
+      bumpConversationWithMessage(data as Message);
     }
   };
 
@@ -597,8 +798,7 @@ export default function ChatPage() {
   };
 
   const useCurrentAsComposeStart = () => {
-    const t = formatTime(previewCurrentTime);
-    setComposeStart(t);
+    setComposeStart(formatTime(previewCurrentTime));
     if (composeEnd.trim() === '' || (Number.isFinite(parseTime(composeEnd)) && parseTime(composeEnd) <= previewCurrentTime)) {
       const dur = previewDuration > 0 ? previewDuration : previewCurrentTime + 30;
       const endVal = Math.max(previewCurrentTime + 1, Math.min(dur, previewCurrentTime + 30));
@@ -607,13 +807,12 @@ export default function ChatPage() {
   };
 
   const useCurrentAsComposeEnd = () => {
-    const t = formatTime(previewCurrentTime);
     if (previewCurrentTime <= 0) {
       setComposeStart('0:00');
       setComposeEnd('0:30');
       return;
     }
-    setComposeEnd(t);
+    setComposeEnd(formatTime(previewCurrentTime));
     if (composeStart.trim() === '' || (Number.isFinite(parseTime(composeStart)) && parseTime(composeStart) >= previewCurrentTime)) {
       setComposeStart('0:00');
     }
@@ -719,9 +918,13 @@ export default function ChatPage() {
     };
     setMessages(prev => [...prev, tempMsg]);
 
-    const { error } = await supabase.from('messages').insert({
-      content, video_id: clipVideoId, clip_start: ps, clip_end: pe, user_id: user.id, conversation_id: convId,
-    });
+    const { data, error } = await supabase
+      .from('messages')
+      .insert({
+        content, video_id: clipVideoId, clip_start: ps, clip_end: pe, user_id: user.id, conversation_id: convId,
+      })
+      .select()
+      .single();
 
     if (error) {
       console.error('Clip insert error:', error);
@@ -730,14 +933,14 @@ export default function ChatPage() {
       return;
     }
 
-    const { data: fresh, error: fetchErr } = await supabase
-      .from('messages')
-      .select('*')
-      .eq('conversation_id', convId)
-      .order('created_at', { ascending: true });
+    setMessages(prev => {
+      const withoutTemp = prev.filter(m => m.id !== tempId);
+      if (!data) return withoutTemp;
+      const exists = withoutTemp.some(m => String(m.id) === String(data.id));
+      return exists ? withoutTemp : [...withoutTemp, data];
+    });
 
-    if (fetchErr) console.error('Clip refetch error:', fetchErr);
-    else if (fresh && lastConvIdRef.current === convId) setMessages(fresh);
+    if (data) bumpConversationWithMessage(data as Message);
 
     showToast('Clip sent!');
   };
@@ -794,6 +997,26 @@ export default function ChatPage() {
   const previewStartSec = composeStartSec;
   const previewEndSec = composeEndSec;
   const isComposingClip = previewVideoId && (composeStartSec !== null || composeEndSec !== null);
+
+  const buildPreviewText = (conv: Conversation) => {
+    if (conv.lastMessage) {
+      const lm = conv.lastMessage;
+      const isMine = lm.userId === user?.id;
+      const sender = isMine ? 'You' : conv.participants.find(p => p.id === lm.userId)?.username || (conv.is_group ? 'Someone' : '');
+      let body = '';
+      if (lm.videoId) {
+        const clipPart = lm.clipStart !== null && lm.clipEnd !== null
+          ? ` ${formatTime(lm.clipStart)}–${formatTime(lm.clipEnd)}`
+          : '';
+        body = `🎬${clipPart}${lm.content ? ` · ${lm.content}` : ''}`;
+      } else {
+        body = lm.content || '';
+      }
+      const prefix = conv.is_group && sender ? `${sender}: ` : isMine ? 'You: ' : '';
+      return `${prefix}${body}`;
+    }
+    return conv.is_group ? `${conv.participants.length} members` : 'Direct Message';
+  };
 
   return (
     <div className={styles.layout}>
@@ -855,17 +1078,30 @@ export default function ChatPage() {
               const otherUser = conv.participants.filter(Boolean).find(p => p.id !== user.id);
               const displayName = isDm ? otherUser?.username : conv.name;
               const displayAvatar = isDm ? otherUser?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${otherUser?.id}` : null;
+              const unread = conv.unreadCount || 0;
+              const previewText = buildPreviewText(conv);
+              const timeLabel = formatRelativeTime(conv.lastMessage?.createdAt);
 
               return (
                 <div
                   key={conv.id}
-                  className={`${styles.convItem} ${activeConv?.id === conv.id ? styles.convItemActive : ''}`}
+                  className={`${styles.convItem} ${activeConv?.id === conv.id ? styles.convItemActive : ''} ${unread > 0 ? styles.convItemUnread : ''}`}
                   onClick={() => { setActiveConv(conv); setIsMobileChatOpen(true); }}
                 >
                   {isDm ? <img src={displayAvatar!} className={styles.convImg} alt="" /> : <div className={styles.convAvatar}>{displayName?.substring(0, 2).toUpperCase()}</div>}
                   <div className={styles.convInfo}>
-                    <h4>{displayName}</h4>
-                    <p>{isDm ? 'Direct Message' : `${conv.participants.length} members`}</p>
+                    <div className={styles.convTopRow}>
+                      <h4 className={unread > 0 ? styles.convNameUnread : undefined}>{displayName}</h4>
+                      {timeLabel && <span className={styles.convTime}>{timeLabel}</span>}
+                    </div>
+                    <div className={styles.convBottomRow}>
+                      <p className={`${styles.convPreview} ${unread > 0 ? styles.convPreviewUnread : ''}`}>
+                        {previewText}
+                      </p>
+                      {unread > 0 && (
+                        <span className={styles.unreadBadge}>{unread > 99 ? '99+' : unread}</span>
+                      )}
+                    </div>
                   </div>
                 </div>
               );

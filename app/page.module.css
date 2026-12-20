@@ -187,14 +187,21 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
+  padding: 9px 10px;
   border-radius: 10px;
   cursor: pointer;
   transition: background 0.15s;
 }
 .convItem:hover { background: var(--surface); }
 .convItemActive { background: var(--surface-hover); }
-.convImg, .convAvatar { width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; }
+.convItemUnread {
+  background: rgba(59, 130, 246, 0.08);
+}
+.convItemUnread:hover {
+  background: rgba(59, 130, 246, 0.14);
+}
+
+.convImg, .convAvatar { width: 38px; height: 38px; border-radius: 50%; flex-shrink: 0; }
 .convImg { object-fit: cover; }
 .convAvatar {
   background: #2563eb;
@@ -205,9 +212,72 @@
   font-weight: 700;
   color: white;
 }
-.convInfo { min-width: 0; flex: 1; }
-.convInfo h4 { margin: 0; font-size: 0.88rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.convInfo p { margin: 0; font-size: 0.74rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.convInfo { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+
+.convTopRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.convTopRow h4 {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+.convNameUnread {
+  font-weight: 800 !important;
+  color: #ffffff;
+}
+.convTime {
+  font-size: 0.68rem;
+  color: var(--muted);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.convBottomRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.convPreview {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+.convPreviewUnread {
+  color: #d4d4d8;
+  font-weight: 500;
+}
+.unreadBadge {
+  background: #3b82f6;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 1;
+}
 
 .navLinks {
   display: grid;
@@ -629,6 +699,11 @@
   flex-direction: column;
   gap: 12px;
 }
+.modalContent > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+
 .modalTitle { margin: 0; font-size: 1.1rem; font-weight: 700; }
 .modalVideoTitle { font-size: 0.85rem; font-weight: 600; color: var(--text); line-height: 1.3; }
 .modalField { display: flex; flex-direction: column; gap: 6px; }
