@@ -12,7 +12,7 @@ import styles from './page.module.css';
 import { useVideoMeta, getYouTubeThumbnail } from '@/lib/video-meta';
 
 const supabase = createClient();
-const MENU_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🙏'];
+const MENU_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🙏', '🫡', '🤐', '👌🏻', '😁', '💔', '👀', '✅', '🤞🏼', '🤝', '🙌🏼', '😍', '🕊', '🥳', '😱', '😎', '💪'];
 
 interface Message {
   id: number | string;
@@ -2497,29 +2497,7 @@ export default function ChatPage() {
           style={{ top: contextMenu.y, left: contextMenu.x }}
           onClick={(e) => e.stopPropagation()}
         >
-          {!contextMenu.message.deleted_for_everyone && (
-            <div className={styles.menuReactionBar}>
-              {MENU_REACTIONS.map((emoji) => {
-                const active = (
-                  contextMenu.message!.reactions?.[emoji] || []
-                ).includes(user?.id);
-                return (
-                  <button
-                    key={emoji}
-                    type="button"
-                    className={`${styles.menuReactionBtn} ${active ? styles.menuReactionBtnActive : ''}`}
-                    onClick={() => {
-                      toggleReaction(contextMenu.message!, emoji);
-                      setContextMenu(null);
-                    }}
-                  >
-                    {emoji}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
+          
           {contextMenu.message.video_id &&
             !contextMenu.message.deleted_for_everyone && (
               <>

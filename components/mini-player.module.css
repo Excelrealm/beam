@@ -13,6 +13,15 @@
   flex-direction: column;
 }
 
+.pipInner {
+  width: 100%;
+  height: 100vh;
+  background: #0f0f12;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .header {
   display: flex;
   align-items: center;
@@ -21,6 +30,7 @@
   padding: 8px 10px;
   border-bottom: 1px solid #27272a;
   background: #18181b;
+  flex-shrink: 0;
 }
 
 .title {
@@ -32,6 +42,14 @@
   white-space: nowrap;
 }
 
+.headerActions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.headerBtn,
 .closeBtn {
   background: transparent;
   border: 1px solid #27272a;
@@ -41,8 +59,13 @@
   border-radius: 8px;
   cursor: pointer;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
 }
 
+.headerBtn:hover,
 .closeBtn:hover {
   color: #fff;
   border-color: #3f3f46;
@@ -51,6 +74,8 @@
 .playerWrap {
   width: 100%;
   background: #000;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 @media (max-width: 520px) {

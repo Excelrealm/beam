@@ -4,7 +4,10 @@ import { useRef, useState } from 'react';
 import YouTubePlayer from '@/components/YouTubePlayer';
 import styles from './VideoMessage.module.css';
 
-const PICKER_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🙏', '🫡', '🤐', '👌🏻', '😁', '💔', '👀', '✅', '🤞🏼', '🤝', '🙌🏼', '😍', '🕊', '🥳', '😱', '😎', '💪'];
+const PICKER_EMOJIS = [
+  '👍', '❤️', '😂', '😮', '😢', '🔥', '🙏', '👏', '🎉', '😍',
+  '🤔', '😎', '🥰', '😭', '🤯', '😡', '🤮', '🤝', '💯', '🫡', '🤐', '👌🏻', '😁', '💔', '👀', '✅', '🤞🏼', '🤝', '🙌🏼', '🕊', '🥳', '😱', '😎', '💪'
+];
 
 export interface VideoMsgLike {
   id: number | string;
@@ -45,6 +48,7 @@ export default function VideoMessage({
   onToggleReaction,
 }: Props) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const hideTimer = useRef<number | null>(null);
   const longPressTimer = useRef<number | null>(null);
 
   const isClip = message.clip_start !== null && message.clip_end !== null;
@@ -52,6 +56,22 @@ export default function VideoMessage({
   const entries = Object.entries(reactions).filter(
     ([, ids]) => Array.isArray(ids) && ids.length > 0
   );
+
+  const openPicker = () => {
+    if (hideTimer.current) {
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+    setPickerOpen(true);
+  };
+
+  const scheduleClosePicker = () => {
+    if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    hideTimer.current = window.setTimeout(() => {
+      setPickerOpen(false);
+      hideTimer.current = null;
+    }, 150);
+  };
 
   const startLongPress = (x: number, y: number) => {
     longPressTimer.current = window.setTimeout(() => {
@@ -86,7 +106,11 @@ export default function VideoMessage({
         <span className={styles.senderName}>{senderName}</span>
       )}
 
-      <div className={styles.card}>
+      <div
+        className={styles.card}
+        onMouseEnter={openPicker}
+        onMouseLeave={scheduleClosePicker}
+      >
         <div className={styles.videoWrap}>
           <YouTubePlayer
             videoId={message.video_id}
@@ -115,10 +139,11 @@ export default function VideoMessage({
           </button>
         </div>
 
+        {/* Slim footer: caption + small react toggle for touch */}
         <div
           className={styles.footer}
-          onMouseEnter={() => setPickerOpen(true)}
-          onMouseLeave={() => setPickerOpen(false)}
+          onMouseEnter={openPicker}
+          onMouseLeave={scheduleClosePicker}
         >
           <div className={styles.caption}>
             {isClip && (
@@ -144,10 +169,12 @@ export default function VideoMessage({
           </button>
         </div>
 
+        {/* Floating horizontal scrollable capsule (Telegram style) */}
         {pickerOpen && (
           <div
             className={styles.pickerBar}
-            onMouseEnter={() => setPickerOpen(true)}
+            onMouseEnter={openPicker}
+            onMouseLeave={scheduleClosePicker}
           >
             {PICKER_EMOJIS.map((emoji) => {
               const active = (reactions[emoji] || []).includes(currentUserId);
@@ -159,7 +186,6 @@ export default function VideoMessage({
                   onClick={(e) => {
                     e.stopPropagation();
                     onToggleReaction(message, emoji);
-                    setPickerOpen(false);
                   }}
                 >
                   {emoji}
