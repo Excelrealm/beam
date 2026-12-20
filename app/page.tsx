@@ -1,5 +1,6 @@
 'use client';
 
+import VideoMessage from '@/components/VideoMessage';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import YouTubePlayer from '@/components/YouTubePlayer';
@@ -11,8 +12,7 @@ import styles from './page.module.css';
 import { useVideoMeta, getYouTubeThumbnail } from '@/lib/video-meta';
 
 const supabase = createClient();
-
-const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😭', '🫡', '🤐', '👌🏻', '😁', '💔', '👀', '✅', '🤞🏼', '🤝', '🙌🏼', '😍', '🕊', '🥳', '😱', '😎', '💪'];
+const MENU_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🙏'];
 
 interface Message {
   id: number | string;
@@ -70,8 +70,16 @@ interface Story {
   storage_path?: string | null;
   profiles: { username: string; avatar_url: string };
 }
-interface StoryComment { id: number; content: string; user_id: string; profiles: { username: string; avatar_url: string }; }
-interface OnlineUser { user_id: string; username: string; }
+interface StoryComment {
+  id: number;
+  content: string;
+  user_id: string;
+  profiles: { username: string; avatar_url: string };
+}
+interface OnlineUser {
+  user_id: string;
+  username: string;
+}
 
 const THEMES = [
   { id: 'dark', label: 'Dark', bg: '#09090b', accent: '#3b82f6' },
@@ -86,7 +94,8 @@ function formatTime(seconds: number) {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.floor(seconds % 60);
-  if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  if (h > 0)
+    return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
@@ -102,7 +111,10 @@ function formatRelativeTime(iso: string | null | undefined) {
   if (diffHr < 24) return `${diffHr}h`;
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay < 7) return `${diffDay}d`;
-  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return new Date(iso).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
 function parseTime(timeStr: string) {
@@ -117,7 +129,8 @@ function parseTime(timeStr: string) {
 }
 
 function getYouTubeId(url: string): string | null {
-  const regExp = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
+  const regExp =
+    /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
   const match = url.match(regExp);
   return match && match[1] ? match[1] : null;
 }
@@ -128,8 +141,7 @@ async function copyText(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     }
-  } catch { /* fall through */ }
-
+  } catch {}
   try {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -169,8 +181,12 @@ async function getVideoDuration(file: File): Promise<number> {
 
 async function captureTabFrame(): Promise<string | null> {
   try {
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) return null;
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia)
+      return null;
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: false,
+    });
     const video = document.createElement('video');
     video.srcObject = stream;
     video.muted = true;
@@ -205,23 +221,39 @@ export default function ChatPage() {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 2200);
   }, []);
-  useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current); }, []);
+  useEffect(
+    () => () => {
+      if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    },
+    []
+  );
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [theme, setTheme] = useState<string>(() => {
     if (typeof window === 'undefined') return 'dark';
-    try { return window.localStorage.getItem('beam:theme') || 'dark'; } catch { return 'dark'; }
+    try {
+      return window.localStorage.getItem('beam:theme') || 'dark';
+    } catch {
+      return 'dark';
+    }
   });
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
-    try { return window.localStorage.getItem('beam:sound') !== '0'; } catch { return true; }
+    try {
+      return window.localStorage.getItem('beam:sound') !== '0';
+    } catch {
+      return true;
+    }
   });
   const soundEnabledRef = useRef(soundEnabled);
-  useEffect(() => { soundEnabledRef.current = soundEnabled; }, [soundEnabled]);
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
 
   const playBeep = useCallback(() => {
     try {
-      const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx =
+        (window as any).AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) return;
       const ctx = new AudioCtx();
       const osc = ctx.createOscillator();
@@ -233,8 +265,12 @@ export default function ChatPage() {
       gain.connect(ctx.destination);
       osc.start();
       osc.stop(ctx.currentTime + 0.15);
-      setTimeout(() => { try { ctx.close(); } catch { /* ignore */ } }, 300);
-    } catch { /* ignore */ }
+      setTimeout(() => {
+        try {
+          ctx.close();
+        } catch {}
+      }, 300);
+    } catch {}
   }, []);
 
   useEffect(() => {
@@ -242,13 +278,18 @@ export default function ChatPage() {
       if (window.localStorage.getItem('beam:sidebar-collapsed') === '1') {
         setIsSidebarCollapsed(true);
       }
-    } catch { /* ignore */ }
+    } catch {}
   }, []);
 
   const toggleSidebar = () => {
-    setIsSidebarCollapsed(prev => {
+    setIsSidebarCollapsed((prev) => {
       const next = !prev;
-      try { window.localStorage.setItem('beam:sidebar-collapsed', next ? '1' : '0'); } catch { /* ignore */ }
+      try {
+        window.localStorage.setItem(
+          'beam:sidebar-collapsed',
+          next ? '1' : '0'
+        );
+      } catch {}
       return next;
     });
   };
@@ -260,9 +301,12 @@ export default function ChatPage() {
 
   const activeConvRef = useRef<Conversation | null>(null);
   const isMobileChatOpenRef = useRef(false);
-
-  useEffect(() => { activeConvRef.current = activeConv; }, [activeConv]);
-  useEffect(() => { isMobileChatOpenRef.current = isMobileChatOpen; }, [isMobileChatOpen]);
+  useEffect(() => {
+    activeConvRef.current = activeConv;
+  }, [activeConv]);
+  useEffect(() => {
+    isMobileChatOpenRef.current = isMobileChatOpen;
+  }, [isMobileChatOpen]);
 
   const [newChatModalOpen, setNewChatModalOpen] = useState(false);
   const [allUsers, setAllUsers] = useState<Profile[]>([]);
@@ -299,10 +343,17 @@ export default function ChatPage() {
   const [clipCurrentTime, setClipCurrentTime] = useState(0);
   const [clipDuration, setClipDuration] = useState(0);
 
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; message: Message | null } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    message: Message | null;
+  } | null>(null);
 
-  // Snapshot modal
-  const [snapshotTarget, setSnapshotTarget] = useState<{ videoId: string; time: number } | null>(null);
+  const messageTimesRef = useRef<Record<string, number>>({});
+  const [snapshotTarget, setSnapshotTarget] = useState<{
+    videoId: string;
+    time: number;
+  } | null>(null);
   const [snapshotNote, setSnapshotNote] = useState('');
   const [snapshotSaving, setSnapshotSaving] = useState(false);
 
@@ -324,8 +375,12 @@ export default function ChatPage() {
         ? parseTime(composeEnd)
         : null;
 
-  const clipStartSec = Number.isFinite(parseTime(clipStart)) ? parseTime(clipStart) : null;
-  const clipEndSec = Number.isFinite(parseTime(clipEnd)) ? parseTime(clipEnd) : null;
+  const clipStartSec = Number.isFinite(parseTime(clipStart))
+    ? parseTime(clipStart)
+    : null;
+  const clipEndSec = Number.isFinite(parseTime(clipEnd))
+    ? parseTime(clipEnd)
+    : null;
 
   useEffect(() => {
     setPreviewCurrentTime(0);
@@ -349,14 +404,21 @@ export default function ChatPage() {
   }, [contextMenu]);
 
   useEffect(() => {
-    const total = conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+    const total = conversations.reduce(
+      (sum, c) => sum + (c.unreadCount || 0),
+      0
+    );
     if (typeof document !== 'undefined') {
       document.title = total > 0 ? `(${total}) Beam` : 'Beam';
     }
   }, [conversations]);
 
   const isChatVisibleNow = useCallback((convId: number) => {
-    if (typeof document === 'undefined' || document.visibilityState !== 'visible') return false;
+    if (
+      typeof document === 'undefined' ||
+      document.visibilityState !== 'visible'
+    )
+      return false;
     if (activeConvRef.current?.id !== convId) return false;
     if (typeof window !== 'undefined' && window.innerWidth <= 960) {
       return isMobileChatOpenRef.current;
@@ -364,115 +426,125 @@ export default function ChatPage() {
     return true;
   }, []);
 
-  const markConversationRead = useCallback(async (convId: number) => {
-    if (!user) return;
-    const nowIso = new Date().toISOString();
-    setConversations(prev =>
-      prev.map(c =>
-        c.id === convId
+  const markConversationRead = useCallback(
+    async (convId: number) => {
+      if (!user) return;
+      const nowIso = new Date().toISOString();
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === convId
+            ? {
+                ...c,
+                unreadCount: 0,
+                lastReadAt: nowIso,
+                participants: c.participants.map((p) =>
+                  p.id === user.id ? { ...p, last_read_at: nowIso } : p
+                ),
+              }
+            : c
+        )
+      );
+      setActiveConv((prev) =>
+        prev && prev.id === convId
           ? {
-              ...c,
+              ...prev,
               unreadCount: 0,
               lastReadAt: nowIso,
-              participants: c.participants.map(p =>
+              participants: prev.participants.map((p) =>
                 p.id === user.id ? { ...p, last_read_at: nowIso } : p
               ),
             }
-          : c
-      )
-    );
-    setActiveConv(prev =>
-      prev && prev.id === convId
-        ? {
-            ...prev,
-            unreadCount: 0,
-            lastReadAt: nowIso,
-            participants: prev.participants.map(p =>
-              p.id === user.id ? { ...p, last_read_at: nowIso } : p
-            ),
-          }
-        : prev
-    );
-    try {
-      await supabase
-        .from('conversation_participants')
-        .update({ last_read_at: nowIso })
-        .eq('conversation_id', convId)
-        .eq('user_id', user.id);
-    } catch { /* ignore */ }
-  }, [user]);
+          : prev
+      );
+      try {
+        await supabase
+          .from('conversation_participants')
+          .update({ last_read_at: nowIso })
+          .eq('conversation_id', convId)
+          .eq('user_id', user.id);
+      } catch {}
+    },
+    [user]
+  );
 
   const fetchConversationsRef = useRef<(() => void) | null>(null);
 
-  const bumpConversationWithMessage = useCallback((newMsg: Message) => {
-    if (!user) return;
-    setConversations(prev => {
-      const exists = prev.find(c => c.id === newMsg.conversation_id);
-      if (!exists) {
-        fetchConversationsRef.current?.();
-        return prev;
-      }
-
-      const isMine = newMsg.user_id === user.id;
-      const viewing = isChatVisibleNow(newMsg.conversation_id);
-
-      if (!isMine && !viewing && soundEnabledRef.current) {
-        playBeep();
-      }
-
-      const updated = prev.map(c => {
-        if (c.id !== newMsg.conversation_id) return c;
-        const nextUnread = isMine || viewing ? 0 : (c.unreadCount || 0) + 1;
-        return {
-          ...c,
-          unreadCount: nextUnread,
-          lastMessage: {
-            content: newMsg.content,
-            videoId: newMsg.video_id,
-            clipStart: newMsg.clip_start,
-            clipEnd: newMsg.clip_end,
-            createdAt: newMsg.created_at || new Date().toISOString(),
-            userId: newMsg.user_id,
-          },
-        };
+  const bumpConversationWithMessage = useCallback(
+    (newMsg: Message) => {
+      if (!user) return;
+      setConversations((prev) => {
+        const exists = prev.find((c) => c.id === newMsg.conversation_id);
+        if (!exists) {
+          fetchConversationsRef.current?.();
+          return prev;
+        }
+        const isMine = newMsg.user_id === user.id;
+        const viewing = isChatVisibleNow(newMsg.conversation_id);
+        if (!isMine && !viewing && soundEnabledRef.current) playBeep();
+        const updated = prev.map((c) => {
+          if (c.id !== newMsg.conversation_id) return c;
+          const nextUnread = isMine || viewing ? 0 : (c.unreadCount || 0) + 1;
+          return {
+            ...c,
+            unreadCount: nextUnread,
+            lastMessage: {
+              content: newMsg.content,
+              videoId: newMsg.video_id,
+              clipStart: newMsg.clip_start,
+              clipEnd: newMsg.clip_end,
+              createdAt: newMsg.created_at || new Date().toISOString(),
+              userId: newMsg.user_id,
+            },
+          };
+        });
+        const target = updated.find(
+          (c) => c.id === newMsg.conversation_id
+        );
+        if (!target) return updated;
+        return [
+          target,
+          ...updated.filter((c) => c.id !== newMsg.conversation_id),
+        ];
       });
-
-      const target = updated.find(c => c.id === newMsg.conversation_id);
-      if (!target) return updated;
-      const rest = updated.filter(c => c.id !== newMsg.conversation_id);
-      return [target, ...rest];
-    });
-
-    if (isChatVisibleNow(newMsg.conversation_id) && newMsg.user_id !== user.id) {
-      markConversationRead(newMsg.conversation_id);
-    }
-  }, [user, isChatVisibleNow, markConversationRead, playBeep]);
+      if (
+        isChatVisibleNow(newMsg.conversation_id) &&
+        newMsg.user_id !== user.id
+      ) {
+        markConversationRead(newMsg.conversation_id);
+      }
+    },
+    [user, isChatVisibleNow, markConversationRead, playBeep]
+  );
 
   const fetchConversations = useCallback(async () => {
     if (!user) return;
-
     const [{ data, error }, { data: summaries }] = await Promise.all([
       supabase
         .from('conversations')
-        .select(`id, name, is_group, invite_code, created_at, conversation_participants (user_id, last_read_at, profiles (id, username, avatar_url, show_online, send_read_receipts))`)
+        .select(
+          `id, name, is_group, invite_code, created_at, conversation_participants (user_id, last_read_at, profiles (id, username, avatar_url, show_online, send_read_receipts))`
+        )
         .order('created_at', { ascending: false }),
       supabase.rpc('get_conversation_summaries'),
     ]);
-
     if (error) {
-      console.error("Error fetching conversations:", error);
+      console.error('Error fetching conversations:', error);
       return;
     }
-
     if (data) {
       const summaryMap = new Map<number, any>();
       if (Array.isArray(summaries)) {
-        summaries.forEach((s: any) => summaryMap.set(Number(s.conversation_id), s));
+        summaries.forEach((s: any) =>
+          summaryMap.set(Number(s.conversation_id), s)
+        );
       }
-
       const formattedConvs: Conversation[] = data.map((c: any) => {
         const sum = summaryMap.get(Number(c.id));
-        const hasLast = sum && (sum.last_message_at || sum.last_message_content || sum.last_message_video_id);
+        const hasLast =
+          sum &&
+          (sum.last_message_at ||
+            sum.last_message_content ||
+            sum.last_message_video_id);
         return {
           id: c.id,
           name: c.name,
@@ -480,7 +552,9 @@ export default function ChatPage() {
           invite_code: c.invite_code,
           created_at: c.created_at,
           participants: c.conversation_participants
-            .map((p: any) => (p.profiles ? { ...p.profiles, last_read_at: p.last_read_at } : null))
+            .map((p: any) =>
+              p.profiles ? { ...p.profiles, last_read_at: p.last_read_at } : null
+            )
             .filter(Boolean),
           lastReadAt: sum?.last_read_at ?? null,
           unreadCount: Number(sum?.unread_count ?? 0),
@@ -496,7 +570,6 @@ export default function ChatPage() {
             : null,
         };
       });
-
       formattedConvs.sort((a, b) => {
         const ta = a.lastMessage?.createdAt
           ? new Date(a.lastMessage.createdAt).getTime()
@@ -510,7 +583,6 @@ export default function ChatPage() {
             : 0;
         return tb - ta;
       });
-
       setConversations(formattedConvs);
 
       let targetConvId: number | null = null;
@@ -522,23 +594,21 @@ export default function ChatPage() {
             const parsed = Number(convStr);
             if (Number.isFinite(parsed)) targetConvId = parsed;
           }
-        } catch { /* ignore */ }
+        } catch {}
       }
-
       if (targetConvId) {
-        const target = formattedConvs.find(c => c.id === targetConvId);
+        const target = formattedConvs.find((c) => c.id === targetConvId);
         if (target) {
           setActiveConv(target);
           try {
             window.history.replaceState({}, '', window.location.pathname);
-          } catch { /* ignore */ }
+          } catch {}
           return;
         }
       }
-
-      setActiveConv(prev => {
+      setActiveConv((prev) => {
         if (prev) {
-          const updated = formattedConvs.find(c => c.id === prev.id);
+          const updated = formattedConvs.find((c) => c.id === prev.id);
           return updated || prev;
         }
         return formattedConvs.length > 0 ? formattedConvs[0] : null;
@@ -564,35 +634,49 @@ export default function ChatPage() {
 
   useEffect(() => {
     const getUser = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
       if (!session) {
         router.push('/login');
         return;
       }
       setUser(session.user);
       setIsLoading(false);
-
       fetch('/api/cleanup-stories', { method: 'POST' }).catch(() => {});
-
-      supabase.from('profiles').select('*').eq('id', session.user.id).single().then(({ data }) => {
-        if (data) {
-          setMyProfile(data);
-          if (data.theme) {
-            setTheme(data.theme);
-            try { window.localStorage.setItem('beam:theme', data.theme); } catch { /* ignore */ }
+      supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', session.user.id)
+        .single()
+        .then(({ data }) => {
+          if (data) {
+            setMyProfile(data);
+            if (data.theme) {
+              setTheme(data.theme);
+              try {
+                window.localStorage.setItem('beam:theme', data.theme);
+              } catch {}
+            }
           }
-        }
-      });
-
-      supabase.from('library_sections').select('*').order('name').then(({ data }) => {
-        if (data) setMySections(data);
-      });
+        });
+      supabase
+        .from('library_sections')
+        .select('*')
+        .order('name')
+        .then(({ data }) => {
+          if (data) setMySections(data);
+        });
     };
     getUser();
   }, [router]);
 
-  useEffect(() => { if (user) fetchConversations(); }, [user, fetchConversations]);
-  useEffect(() => { if (user) fetchStories(); }, [user, fetchStories]);
+  useEffect(() => {
+    if (user) fetchConversations();
+  }, [user, fetchConversations]);
+  useEffect(() => {
+    if (user) fetchStories();
+  }, [user, fetchStories]);
 
   useEffect(() => {
     if (!activeConv || !user) return;
@@ -601,8 +685,12 @@ export default function ChatPage() {
 
   useEffect(() => {
     if (!activeConv || !user) return;
-    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-    const current = conversations.find(c => c.id === activeConv.id);
+    if (
+      typeof document !== 'undefined' &&
+      document.visibilityState !== 'visible'
+    )
+      return;
+    const current = conversations.find((c) => c.id === activeConv.id);
     if (current && (current.unreadCount || 0) > 0) {
       markConversationRead(activeConv.id);
     }
@@ -610,131 +698,208 @@ export default function ChatPage() {
 
   useEffect(() => {
     if (!user || !myProfile) return;
-    const channel = supabase.channel('global_presence', { config: { presence: { key: user.id } } });
+    const channel = supabase.channel('global_presence', {
+      config: { presence: { key: user.id } },
+    });
     channel
       .on('presence', { event: 'sync' }, () => {
         const state = channel.presenceState();
         const users: OnlineUser[] = [];
         Object.keys(state).forEach((key) => {
           state[key].forEach((presence: any) => {
-            if (presence.username) users.push({ user_id: presence.user_id, username: presence.username });
+            if (presence.username)
+              users.push({
+                user_id: presence.user_id,
+                username: presence.username,
+              });
           });
         });
-        const uniqueUsers = Array.from(new Map(users.map(item => [item.user_id, item])).values());
+        const uniqueUsers = Array.from(
+          new Map(users.map((item) => [item.user_id, item])).values()
+        );
         setOnlineUsers(uniqueUsers);
       })
       .subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
           if (myProfile.show_online !== false) {
-            await channel.track({ user_id: user.id, username: myProfile.username || 'Anonymous' });
+            await channel.track({
+              user_id: user.id,
+              username: myProfile.username || 'Anonymous',
+            });
           } else {
             await channel.untrack();
           }
         }
       });
-    return () => { supabase.removeChannel(channel); };
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [user, myProfile?.username, myProfile?.show_online]);
 
   useEffect(() => {
     if (!user) return;
-
     const channel = supabase
       .channel('profiles-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, (payload) => {
-        const updated = (payload.new ?? {}) as any;
-        if (!updated?.id) return;
-
-        if (updated.id === user.id) {
-          setMyProfile((prev: any) => (prev ? { ...prev, ...updated } : updated));
-        }
-
-        const applyToConv = (conv: Conversation): Conversation => ({
-          ...conv,
-          participants: conv.participants.map((p) =>
-            p.id === updated.id
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profiles' },
+        (payload) => {
+          const updated = (payload.new ?? {}) as any;
+          if (!updated?.id) return;
+          if (updated.id === user.id) {
+            setMyProfile((prev: any) =>
+              prev ? { ...prev, ...updated } : updated
+            );
+          }
+          const applyToConv = (conv: Conversation): Conversation => ({
+            ...conv,
+            participants: conv.participants.map((p) =>
+              p.id === updated.id
+                ? {
+                    ...p,
+                    username: updated.username ?? p.username,
+                    avatar_url: updated.avatar_url ?? p.avatar_url,
+                    show_online: updated.show_online ?? p.show_online,
+                    send_read_receipts:
+                      updated.send_read_receipts ?? p.send_read_receipts,
+                  }
+                : p
+            ),
+          });
+          setConversations((prev) => prev.map(applyToConv));
+          setActiveConv((prev) => (prev ? applyToConv(prev) : prev));
+          setOnlineUsers((prev) =>
+            prev.map((u) =>
+              u.user_id === updated.id
+                ? { ...u, username: updated.username ?? u.username }
+                : u
+            )
+          );
+          setAllUsers((prev) =>
+            prev.map((u) =>
+              u.id === updated.id
+                ? {
+                    ...u,
+                    username: updated.username ?? u.username,
+                    avatar_url: updated.avatar_url ?? u.avatar_url,
+                  }
+                : u
+            )
+          );
+          setStories((prev) =>
+            prev.map((s) =>
+              s.user_id === updated.id
+                ? {
+                    ...s,
+                    profiles: {
+                      ...s.profiles,
+                      username: updated.username ?? s.profiles.username,
+                      avatar_url:
+                        updated.avatar_url ?? s.profiles.avatar_url,
+                    },
+                  }
+                : s
+            )
+          );
+          setActiveStory((prev) =>
+            prev && prev.user_id === updated.id
               ? {
-                  ...p,
-                  username: updated.username ?? p.username,
-                  avatar_url: updated.avatar_url ?? p.avatar_url,
-                  show_online: updated.show_online ?? p.show_online,
-                  send_read_receipts: updated.send_read_receipts ?? p.send_read_receipts,
+                  ...prev,
+                  profiles: {
+                    ...prev.profiles,
+                    username:
+                      updated.username ?? prev.profiles.username,
+                    avatar_url:
+                      updated.avatar_url ?? prev.profiles.avatar_url,
+                  },
                 }
-              : p
-          ),
-        });
-
-        setConversations(prev => prev.map(applyToConv));
-        setActiveConv(prev => (prev ? applyToConv(prev) : prev));
-
-        setOnlineUsers(prev => prev.map(u => u.user_id === updated.id ? { ...u, username: updated.username ?? u.username } : u));
-        setAllUsers(prev => prev.map(u => u.id === updated.id ? { ...u, username: updated.username ?? u.username, avatar_url: updated.avatar_url ?? u.avatar_url } : u));
-
-        setStories(prev => prev.map(s => s.user_id === updated.id ? {
-          ...s,
-          profiles: { ...s.profiles, username: updated.username ?? s.profiles.username, avatar_url: updated.avatar_url ?? s.profiles.avatar_url },
-        } : s));
-
-        setActiveStory(prev => prev && prev.user_id === updated.id ? {
-          ...prev,
-          profiles: { ...prev.profiles, username: updated.username ?? prev.profiles.username, avatar_url: updated.avatar_url ?? prev.profiles.avatar_url },
-        } : prev);
-
-        setStoryComments(prev => prev.map(c => c.user_id === updated.id ? {
-          ...c,
-          profiles: { ...c.profiles, username: updated.username ?? c.profiles.username, avatar_url: updated.avatar_url ?? c.profiles.avatar_url },
-        } : c));
-      })
+              : prev
+          );
+          setStoryComments((prev) =>
+            prev.map((c) =>
+              c.user_id === updated.id
+                ? {
+                    ...c,
+                    profiles: {
+                      ...c.profiles,
+                      username:
+                        updated.username ?? c.profiles.username,
+                      avatar_url:
+                        updated.avatar_url ?? c.profiles.avatar_url,
+                    },
+                  }
+                : c
+            )
+          );
+        }
+      )
       .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [user]);
 
   useEffect(() => {
     if (!user) return;
-
     const channel = supabase
       .channel('conversation_participants-realtime')
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'conversation_participants' }, (payload) => {
-        const updated = payload.new as any;
-        if (!updated?.conversation_id || !updated?.user_id) return;
-        const apply = (conv: Conversation): Conversation => ({
-          ...conv,
-          participants: conv.participants.map(p =>
-            p.id === updated.user_id ? { ...p, last_read_at: updated.last_read_at } : p
-          ),
-        });
-        setConversations(prev => prev.map(c => c.id === updated.conversation_id ? apply(c) : c));
-        setActiveConv(prev => (prev && prev.id === updated.conversation_id ? apply(prev) : prev));
-      })
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'conversation_participants' },
+        (payload) => {
+          const updated = payload.new as any;
+          if (!updated?.conversation_id || !updated?.user_id) return;
+          const apply = (conv: Conversation): Conversation => ({
+            ...conv,
+            participants: conv.participants.map((p) =>
+              p.id === updated.user_id
+                ? { ...p, last_read_at: updated.last_read_at }
+                : p
+            ),
+          });
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === updated.conversation_id ? apply(c) : c
+            )
+          );
+          setActiveConv((prev) =>
+            prev && prev.id === updated.conversation_id ? apply(prev) : prev
+          );
+        }
+      )
       .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [user]);
 
   useEffect(() => {
     if (!user) return;
-
     const channel = supabase
       .channel('global-messages-realtime')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
-        const newMsg = payload.new as Message;
-        if (!newMsg || !newMsg.conversation_id) return;
-        bumpConversationWithMessage(newMsg);
-      })
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages' },
+        (payload) => {
+          const newMsg = payload.new as Message;
+          if (!newMsg || !newMsg.conversation_id) return;
+          bumpConversationWithMessage(newMsg);
+        }
+      )
       .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [user, bumpConversationWithMessage]);
 
   useEffect(() => {
     if (!activeConv || !user) return;
     const convId = activeConv.id;
-
     if (lastConvIdRef.current !== convId) {
       setMessages([]);
       lastConvIdRef.current = convId;
+      messageTimesRef.current = {};
     }
-
     let cancelled = false;
 
     const fetchMessages = async () => {
@@ -743,7 +908,6 @@ export default function ChatPage() {
         .select('*')
         .eq('conversation_id', convId)
         .order('created_at', { ascending: true });
-
       if (error) {
         console.error('Failed to load messages:', error);
         return;
@@ -756,17 +920,41 @@ export default function ChatPage() {
 
     const subscription = supabase
       .channel(`chat_${convId}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${convId}` }, (payload) => {
-        setMessages((current) =>
-          current.find((m) => String(m.id) === String(payload.new.id)) ? current : [...current, payload.new as Message]
-        );
-      })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: `conversation_id=eq.${convId}` }, (payload) => {
-        const updated = payload.new as Message;
-        setMessages((current) =>
-          current.map(m => String(m.id) === String(updated.id) ? { ...m, ...updated } : m)
-        );
-      })
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: `conversation_id=eq.${convId}`,
+        },
+        (payload) => {
+          setMessages((current) =>
+            current.find((m) => String(m.id) === String(payload.new.id))
+              ? current
+              : [...current, payload.new as Message]
+          );
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'messages',
+          filter: `conversation_id=eq.${convId}`,
+        },
+        (payload) => {
+          const updated = payload.new as Message;
+          setMessages((current) =>
+            current.map((m) =>
+              String(m.id) === String(updated.id)
+                ? { ...m, ...updated }
+                : m
+            )
+          );
+        }
+      )
       .subscribe();
 
     return () => {
@@ -775,7 +963,9 @@ export default function ChatPage() {
     };
   }, [activeConv?.id, user]);
 
-  useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
 
   useEffect(() => {
     const onVisible = () => {
@@ -793,16 +983,20 @@ export default function ChatPage() {
   const openNewChatModal = async () => {
     setNewChatModalOpen(true);
     if (!user) return;
-    const { data } = await supabase.from('profiles').select('id, username, avatar_url, show_online, send_read_receipts').neq('id', user.id);
+    const { data } = await supabase
+      .from('profiles')
+      .select('id, username, avatar_url, show_online, send_read_receipts')
+      .neq('id', user.id);
     if (data) setAllUsers(data);
   };
 
   const handleCreateChat = async () => {
     if (selectedUsers.length === 0) return;
-
     if (selectedUsers.length === 1) {
       const targetId = selectedUsers[0];
-      const existing = conversations.find(c => !c.is_group && c.participants.some(p => p.id === targetId));
+      const existing = conversations.find(
+        (c) => !c.is_group && c.participants.some((p) => p.id === targetId)
+      );
       if (existing) {
         setActiveConv(existing);
         setNewChatModalOpen(false);
@@ -812,31 +1006,29 @@ export default function ChatPage() {
         return;
       }
     }
-
     setIsCreatingChat(true);
     const { data, error } = await supabase.rpc('create_conversation', {
       participant_ids: selectedUsers,
-      group_name: selectedUsers.length > 1 ? groupName || 'New Group' : null,
+      group_name:
+        selectedUsers.length > 1 ? groupName || 'New Group' : null,
     });
-
     if (error) {
-      alert("Error creating chat: " + error.message);
+      alert('Error creating chat: ' + error.message);
       setIsCreatingChat(false);
       return;
     }
-
     if (data) {
       setNewChatModalOpen(false);
       setSelectedUsers([]);
       setGroupName('');
       await fetchConversations();
-
       const { data: newConv } = await supabase
         .from('conversations')
-        .select('*, conversation_participants(last_read_at, profiles(id, username, avatar_url, show_online, send_read_receipts))')
+        .select(
+          '*, conversation_participants(last_read_at, profiles(id, username, avatar_url, show_online, send_read_receipts))'
+        )
         .eq('id', data)
         .single();
-
       if (newConv) {
         setActiveConv({
           id: newConv.id,
@@ -844,7 +1036,9 @@ export default function ChatPage() {
           is_group: newConv.is_group,
           invite_code: newConv.invite_code,
           participants: newConv.conversation_participants
-            .map((p: any) => (p.profiles ? { ...p.profiles, last_read_at: p.last_read_at } : null))
+            .map((p: any) =>
+              p.profiles ? { ...p.profiles, last_read_at: p.last_read_at } : null
+            )
             .filter(Boolean),
           unreadCount: 0,
           lastMessage: null,
@@ -858,34 +1052,38 @@ export default function ChatPage() {
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !activeConv) return;
-
     const content = newMessage.trim();
     let videoId: string | null = null;
     let startSec: number | null = null;
     let endSec: number | null = null;
-
     if (videoUrl.trim()) {
       videoId = getYouTubeId(videoUrl.trim());
-      if (!videoId) { alert("Invalid YouTube link!"); return; }
-
+      if (!videoId) {
+        alert('Invalid YouTube link!');
+        return;
+      }
       const hasStart = composeStart.trim() !== '';
       const hasEnd = composeEnd.trim() !== '';
-      if (hasStart !== hasEnd) { alert('Provide both Start and End time, or leave both blank to send the full video.'); return; }
-
+      if (hasStart !== hasEnd) {
+        alert(
+          'Provide both Start and End time, or leave both blank to send the full video.'
+        );
+        return;
+      }
       if (hasStart && hasEnd) {
         const ps = parseTime(composeStart);
         const pe = parseTime(composeEnd);
         if (!Number.isFinite(ps) || !Number.isFinite(pe) || pe <= ps) {
-          alert('Invalid clip times. End time must be greater than start time (use M:SS).');
+          alert(
+            'Invalid clip times. End time must be greater than start time (use M:SS).'
+          );
           return;
         }
         startSec = ps;
         endSec = pe;
       }
     }
-
     if (!content && !videoId) return;
-
     const backup = { newMessage, videoUrl, composeStart, composeEnd };
     setNewMessage('');
     setVideoUrl('');
@@ -906,7 +1104,7 @@ export default function ChatPage() {
       user_id: user.id,
       conversation_id: activeConv.id,
     };
-    setMessages(prev => [...prev, tempMsg]);
+    setMessages((prev) => [...prev, tempMsg]);
 
     const { data, error } = await supabase
       .from('messages')
@@ -924,15 +1122,17 @@ export default function ChatPage() {
     if (error) {
       console.error(error);
       alert(`Failed to send: ${error.message}`);
-      setMessages(prev => prev.filter(m => m.id !== tempId));
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
       setNewMessage(backup.newMessage);
       setVideoUrl(backup.videoUrl);
       setComposeStart(backup.composeStart);
       setComposeEnd(backup.composeEnd);
     } else if (data) {
-      setMessages(prev => {
-        const withoutTemp = prev.filter(m => m.id !== tempId);
-        const exists = withoutTemp.some(m => String(m.id) === String(data.id));
+      setMessages((prev) => {
+        const withoutTemp = prev.filter((m) => m.id !== tempId);
+        const exists = withoutTemp.some(
+          (m) => String(m.id) === String(data.id)
+        );
         return exists ? withoutTemp : [...withoutTemp, data];
       });
       bumpConversationWithMessage(data as Message);
@@ -941,26 +1141,32 @@ export default function ChatPage() {
 
   const saveComposeToLibrary = async () => {
     if (!user) return;
-    if (!previewVideoId) { alert('Paste a valid YouTube link first.'); return; }
-
+    if (!previewVideoId) {
+      alert('Paste a valid YouTube link first.');
+      return;
+    }
     const hasStart = composeStart.trim() !== '';
     const hasEnd = composeEnd.trim() !== '';
-    if (hasStart !== hasEnd) { alert('Provide both Start and End time, or leave both blank to save the full video.'); return; }
-
+    if (hasStart !== hasEnd) {
+      alert(
+        'Provide both Start and End time, or leave both blank to save the full video.'
+      );
+      return;
+    }
     let startSec: number | null = null;
     let endSec: number | null = null;
-
     if (hasStart && hasEnd) {
       const ps = parseTime(composeStart);
       const pe = parseTime(composeEnd);
       if (!Number.isFinite(ps) || !Number.isFinite(pe) || pe <= ps) {
-        alert('Invalid clip times. End time must be greater than start time (use M:SS).');
+        alert(
+          'Invalid clip times. End time must be greater than start time (use M:SS).'
+        );
         return;
       }
       startSec = ps;
       endSec = pe;
     }
-
     const { error } = await supabase.from('saved_clips').insert({
       user_id: user.id,
       video_id: previewVideoId,
@@ -969,9 +1175,10 @@ export default function ChatPage() {
       content: newMessage.trim() || null,
       section_id: null,
     });
-
-    if (error) { alert(`Failed to save: ${error.message}`); return; }
-
+    if (error) {
+      alert(`Failed to save: ${error.message}`);
+      return;
+    }
     showToast('Saved to library!');
     setVideoUrl('');
     setComposeStart('');
@@ -983,9 +1190,16 @@ export default function ChatPage() {
 
   const useCurrentAsComposeStart = () => {
     setComposeStart(formatTime(previewCurrentTime));
-    if (composeEnd.trim() === '' || (Number.isFinite(parseTime(composeEnd)) && parseTime(composeEnd) <= previewCurrentTime)) {
+    if (
+      composeEnd.trim() === '' ||
+      (Number.isFinite(parseTime(composeEnd)) &&
+        parseTime(composeEnd) <= previewCurrentTime)
+    ) {
       const dur = previewDuration > 0 ? previewDuration : previewCurrentTime + 30;
-      const endVal = Math.max(previewCurrentTime + 1, Math.min(dur, previewCurrentTime + 30));
+      const endVal = Math.max(
+        previewCurrentTime + 1,
+        Math.min(dur, previewCurrentTime + 30)
+      );
       setComposeEnd(formatTime(endVal));
     }
   };
@@ -997,12 +1211,15 @@ export default function ChatPage() {
       return;
     }
     setComposeEnd(formatTime(previewCurrentTime));
-    if (composeStart.trim() === '' || (Number.isFinite(parseTime(composeStart)) && parseTime(composeStart) >= previewCurrentTime)) {
+    if (
+      composeStart.trim() === '' ||
+      (Number.isFinite(parseTime(composeStart)) &&
+        parseTime(composeStart) >= previewCurrentTime)
+    ) {
       setComposeStart('0:00');
     }
   };
 
-  // Snapshot handlers
   const openSnapshotModal = (videoId: string, time: number) => {
     setSnapshotTarget({ videoId, time });
     setSnapshotNote('');
@@ -1011,15 +1228,15 @@ export default function ChatPage() {
   const saveSnapshot = async (useCapture: boolean) => {
     if (!user || !snapshotTarget) return;
     let imageDataUrl: string | null = null;
-
     if (useCapture) {
       imageDataUrl = await captureTabFrame();
       if (!imageDataUrl) {
-        alert('Could not capture tab. On mobile this is not supported; use "Save timestamp" instead.');
+        alert(
+          'Could not capture tab. On mobile this is not supported; use "Save timestamp" instead.'
+        );
         return;
       }
     }
-
     setSnapshotSaving(true);
     const meta = snapshotMeta;
     const { error } = await supabase.from('snapshots').insert({
@@ -1028,17 +1245,17 @@ export default function ChatPage() {
       timestamp_seconds: Math.floor(snapshotTarget.time),
       title: meta?.title ?? null,
       channel: meta?.channel ?? null,
-      thumbnail_url: meta?.thumbnailUrl || getYouTubeThumbnail(snapshotTarget.videoId),
+      thumbnail_url:
+        meta?.thumbnailUrl ||
+        getYouTubeThumbnail(snapshotTarget.videoId),
       image_data_url: imageDataUrl,
       note: snapshotNote.trim() || null,
     });
     setSnapshotSaving(false);
-
     if (error) {
       alert(`Failed to save snapshot: ${error.message}`);
       return;
     }
-
     showToast('Snapshot saved to Library → Snapshots');
     setSnapshotTarget(null);
     setSnapshotNote('');
@@ -1049,39 +1266,63 @@ export default function ChatPage() {
     const fetchStoryData = async () => {
       const { data: comments } = await supabase
         .from('story_comments')
-        .select('*, profiles:profiles!story_comments_user_id_fkey(username, avatar_url)')
+        .select(
+          '*, profiles:profiles!story_comments_user_id_fkey(username, avatar_url)'
+        )
         .eq('story_id', activeStory.id)
         .order('created_at', { ascending: true });
       if (comments) setStoryComments(comments as any);
-
-      const { count } = await supabase.from('story_likes').select('*', { count: 'exact', head: true }).eq('story_id', activeStory.id);
+      const { count } = await supabase
+        .from('story_likes')
+        .select('*', { count: 'exact', head: true })
+        .eq('story_id', activeStory.id);
       setActiveStoryLikes(count || 0);
-
-      const { data: myLike } = await supabase.from('story_likes').select('*').eq('story_id', activeStory.id).eq('user_id', user.id).single();
+      const { data: myLike } = await supabase
+        .from('story_likes')
+        .select('*')
+        .eq('story_id', activeStory.id)
+        .eq('user_id', user.id)
+        .single();
       setHasLiked(!!myLike);
     };
     fetchStoryData();
 
     const subscription = supabase
       .channel(`story_comments:${activeStory.id}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'story_comments', filter: `story_id=eq.${activeStory.id}` }, async payload => {
-        const { data: profile } = await supabase.from('profiles').select('username, avatar_url').eq('id', payload.new.user_id).single();
-        setStoryComments(current => current.find(c => c.id === payload.new.id) ? current : [...current, { ...payload.new, profiles: profile }] as any);
-      })
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'story_comments',
+          filter: `story_id=eq.${activeStory.id}`,
+        },
+        async (payload) => {
+          const { data: profile } = await supabase
+            .from('profiles')
+            .select('username, avatar_url')
+            .eq('id', payload.new.user_id)
+            .single();
+          setStoryComments((current) =>
+            current.find((c) => c.id === payload.new.id)
+              ? current
+              : ([...current, { ...payload.new, profiles: profile }] as any)
+          );
+        }
+      )
       .subscribe();
-
-    return () => { supabase.removeChannel(subscription); };
+    return () => {
+      supabase.removeChannel(subscription);
+    };
   }, [activeStory, user]);
 
   const uploadStory = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
     const file = e.target.files[0];
-
     if (file.size > 30 * 1024 * 1024) {
       alert('File too large. Max 30MB for stories.');
       return;
     }
-
     if (file.type.startsWith('video/')) {
       const dur = await getVideoDuration(file);
       if (dur > 120) {
@@ -1089,20 +1330,21 @@ export default function ChatPage() {
         return;
       }
     }
-
     const fileExt = file.type.startsWith('video/')
       ? 'mp4'
-      : (file.name.split('.').pop() || 'jpg');
-
-    const filePath = `${user.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.${fileExt}`;
-
+      : file.name.split('.').pop() || 'jpg';
+    const filePath = `${user.id}/${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2)}.${fileExt}`;
     try {
-      const { error: upErr } = await supabase.storage.from('stories').upload(filePath, file);
+      const { error: upErr } = await supabase.storage
+        .from('stories')
+        .upload(filePath, file);
       if (upErr) throw upErr;
-
       const { data } = supabase.storage.from('stories').getPublicUrl(filePath);
-      const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
-
+      const expiresAt = new Date(
+        Date.now() + 12 * 60 * 60 * 1000
+      ).toISOString();
       await supabase.from('stories').insert({
         user_id: user.id,
         image_url: data.publicUrl,
@@ -1110,7 +1352,6 @@ export default function ChatPage() {
         storage_path: filePath,
         expires_at: expiresAt,
       });
-
       fetchStories();
     } catch (error: any) {
       alert(error.message);
@@ -1121,12 +1362,17 @@ export default function ChatPage() {
     if (!user || !activeStory) return;
     if (hasLiked) {
       setHasLiked(false);
-      setActiveStoryLikes(p => Math.max(0, p - 1));
-      await supabase.from('story_likes').delete().match({ story_id: activeStory.id, user_id: user.id });
+      setActiveStoryLikes((p) => Math.max(0, p - 1));
+      await supabase
+        .from('story_likes')
+        .delete()
+        .match({ story_id: activeStory.id, user_id: user.id });
     } else {
       setHasLiked(true);
-      setActiveStoryLikes(p => p + 1);
-      await supabase.from('story_likes').insert({ story_id: activeStory.id, user_id: user.id });
+      setActiveStoryLikes((p) => p + 1);
+      await supabase
+        .from('story_likes')
+        .insert({ story_id: activeStory.id, user_id: user.id });
     }
   };
 
@@ -1134,10 +1380,17 @@ export default function ChatPage() {
     if (!user || !activeStory || !newStoryComment.trim()) return;
     const commentText = newStoryComment.trim();
     setNewStoryComment('');
-    await supabase.from('story_comments').insert({ content: commentText, story_id: activeStory.id, user_id: user.id });
+    await supabase
+      .from('story_comments')
+      .insert({ content: commentText, story_id: activeStory.id, user_id: user.id });
   };
 
-  const openClipModal = async (videoId: string, start?: number | null, end?: number | null, comment?: string | null) => {
+  const openClipModal = async (
+    videoId: string,
+    start?: number | null,
+    end?: number | null,
+    comment?: string | null
+  ) => {
     setClipVideoId(videoId);
     setClipStart(start !== null && start !== undefined ? formatTime(start) : '0:00');
     setClipEnd(end !== null && end !== undefined ? formatTime(end) : '0:30');
@@ -1145,20 +1398,24 @@ export default function ChatPage() {
     setClipSectionId('');
     setClipModalOpen(true);
     setContextMenu(null);
-
-    const { data } = await supabase.from('library_sections').select('*').order('name');
+    const { data } = await supabase
+      .from('library_sections')
+      .select('*')
+      .order('name');
     if (data) setMySections(data);
   };
 
   const sendClipFromModal = async () => {
-    if (!user || !clipVideoId || !activeConv) { alert('Unable to send clip: missing chat or video.'); return; }
+    if (!user || !clipVideoId || !activeConv) {
+      alert('Unable to send clip: missing chat or video.');
+      return;
+    }
     const ps = parseTime(clipStart);
     const pe = parseTime(clipEnd);
     if (!Number.isFinite(ps) || !Number.isFinite(pe) || pe <= ps) {
       alert('Invalid clip times. End time must be greater than start time (use M:SS).');
       return;
     }
-
     const content = clipComment.trim() || null;
     const convId = activeConv.id;
     setClipModalOpen(false);
@@ -1175,12 +1432,17 @@ export default function ChatPage() {
       user_id: user.id,
       conversation_id: convId,
     };
-    setMessages(prev => [...prev, tempMsg]);
+    setMessages((prev) => [...prev, tempMsg]);
 
     const { data, error } = await supabase
       .from('messages')
       .insert({
-        content, video_id: clipVideoId, clip_start: ps, clip_end: pe, user_id: user.id, conversation_id: convId,
+        content,
+        video_id: clipVideoId,
+        clip_start: ps,
+        clip_end: pe,
+        user_id: user.id,
+        conversation_id: convId,
       })
       .select()
       .single();
@@ -1188,19 +1450,16 @@ export default function ChatPage() {
     if (error) {
       console.error('Clip insert error:', error);
       alert(`Failed to send clip: ${error.message}`);
-      setMessages(prev => prev.filter(m => m.id !== tempId));
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
       return;
     }
-
-    setMessages(prev => {
-      const withoutTemp = prev.filter(m => m.id !== tempId);
+    setMessages((prev) => {
+      const withoutTemp = prev.filter((m) => m.id !== tempId);
       if (!data) return withoutTemp;
-      const exists = withoutTemp.some(m => String(m.id) === String(data.id));
+      const exists = withoutTemp.some((m) => String(m.id) === String(data.id));
       return exists ? withoutTemp : [...withoutTemp, data];
     });
-
     if (data) bumpConversationWithMessage(data as Message);
-
     showToast('Clip sent!');
   };
 
@@ -1212,9 +1471,7 @@ export default function ChatPage() {
       alert('Invalid clip times. End time must be greater than start time (use M:SS).');
       return;
     }
-
     const parsedSectionId = clipSectionId === '' ? null : parseInt(clipSectionId);
-
     const { error } = await supabase.from('saved_clips').insert({
       user_id: user.id,
       video_id: clipVideoId,
@@ -1223,8 +1480,10 @@ export default function ChatPage() {
       content: clipComment.trim() || null,
       section_id: parsedSectionId,
     });
-
-    if (error) { alert(`Failed to save: ${error.message}`); return; }
+    if (error) {
+      alert(`Failed to save: ${error.message}`);
+      return;
+    }
     showToast('Saved to library!');
     setClipModalOpen(false);
   };
@@ -1234,18 +1493,20 @@ export default function ChatPage() {
     const current = msg.reactions || {};
     const list = current[emoji] || [];
     const has = list.includes(user.id);
-    const nextList = has ? list.filter(id => id !== user.id) : [...list, user.id];
+    const nextList = has ? list.filter((id) => id !== user.id) : [...list, user.id];
     const nextReactions = { ...current };
     if (nextList.length === 0) delete nextReactions[emoji];
     else nextReactions[emoji] = nextList;
 
-    setMessages(prev => prev.map(m => String(m.id) === String(msg.id) ? { ...m, reactions: nextReactions } : m));
-
+    setMessages((prev) =>
+      prev.map((m) =>
+        String(m.id) === String(msg.id) ? { ...m, reactions: nextReactions } : m
+      )
+    );
     const { error } = await supabase
       .from('messages')
       .update({ reactions: nextReactions })
       .eq('id', msg.id);
-
     if (error) console.error('Reaction update failed:', error);
   };
 
@@ -1256,18 +1517,22 @@ export default function ChatPage() {
       return;
     }
     if (!confirm('Delete this message for everyone?')) return;
-
     setContextMenu(null);
-    setMessages(prev => prev.map(m => String(m.id) === String(msg.id) ? {
-      ...m,
-      deleted_for_everyone: true,
-      content: null,
-      video_id: null,
-      clip_start: null,
-      clip_end: null,
-      reactions: {},
-    } : m));
-
+    setMessages((prev) =>
+      prev.map((m) =>
+        String(m.id) === String(msg.id)
+          ? {
+              ...m,
+              deleted_for_everyone: true,
+              content: null,
+              video_id: null,
+              clip_start: null,
+              clip_end: null,
+              reactions: {},
+            }
+          : m
+      )
+    );
     const { error } = await supabase
       .from('messages')
       .update({
@@ -1279,7 +1544,6 @@ export default function ChatPage() {
         reactions: {},
       })
       .eq('id', msg.id);
-
     if (error) {
       alert(`Failed to delete: ${error.message}`);
     } else {
@@ -1294,11 +1558,32 @@ export default function ChatPage() {
   };
 
   const openContextMenu = (x: number, y: number, message: Message) => {
-    const menuWidth = 230;
-    const menuHeight = 180;
+    const menuWidth = 250;
+    const menuHeight = 340;
     const safeX = Math.min(x, window.innerWidth - menuWidth - 12);
     const safeY = Math.min(y, window.innerHeight - menuHeight - 12);
     setContextMenu({ x: Math.max(8, safeX), y: Math.max(8, safeY), message });
+  };
+
+  const touchTimerRef = useRef<number | null>(null);
+  const touchMsgRef = useRef<Message | null>(null);
+  const startTouchPress = (e: React.TouchEvent, msg: Message) => {
+    const t = e.touches[0];
+    if (!t) return;
+    touchMsgRef.current = msg;
+    const x = t.clientX;
+    const y = t.clientY;
+    touchTimerRef.current = window.setTimeout(() => {
+      if (touchMsgRef.current) openContextMenu(x, y, touchMsgRef.current);
+      touchTimerRef.current = null;
+    }, 450);
+  };
+  const cancelTouchPress = () => {
+    if (touchTimerRef.current) {
+      window.clearTimeout(touchTimerRef.current);
+      touchTimerRef.current = null;
+    }
+    touchMsgRef.current = null;
   };
 
   const copyMyLink = async () => {
@@ -1316,18 +1601,25 @@ export default function ChatPage() {
     setMyProfile((prev: any) => ({ ...(prev || {}), [field]: value }));
     if (field === 'theme') {
       setTheme(value);
-      try { window.localStorage.setItem('beam:theme', value); } catch { /* ignore */ }
+      try {
+        window.localStorage.setItem('beam:theme', value);
+      } catch {}
     }
-    const { error } = await supabase.from('profiles').update({ [field]: value }).eq('id', user.id);
+    const { error } = await supabase
+      .from('profiles')
+      .update({ [field]: value })
+      .eq('id', user.id);
     if (error) {
       showToast(`Failed to save setting: ${error.message}`);
     }
   };
 
   const toggleSound = () => {
-    setSoundEnabled(prev => {
+    setSoundEnabled((prev) => {
       const next = !prev;
-      try { window.localStorage.setItem('beam:sound', next ? '1' : '0'); } catch { /* ignore */ }
+      try {
+        window.localStorage.setItem('beam:sound', next ? '1' : '0');
+      } catch {}
       soundEnabledRef.current = next;
       return next;
     });
@@ -1338,10 +1630,12 @@ export default function ChatPage() {
     if (typeof msg.id === 'string' && msg.id.startsWith('temp-')) {
       return { text: 'Sending…', seen: false, pending: true };
     }
-    const others = (activeConv?.participants || []).filter(p => p && p.id !== user.id);
+    const others = (activeConv?.participants || []).filter(
+      (p) => p && p.id !== user.id
+    );
     if (others.length === 0) return { text: 'Sent', seen: false, pending: false };
     const msgTime = msg.created_at ? new Date(msg.created_at).getTime() : Date.now();
-    const readers = others.filter(p => {
+    const readers = others.filter((p) => {
       if (p.send_read_receipts === false) return false;
       if (!p.last_read_at) return false;
       return new Date(p.last_read_at).getTime() >= msgTime;
@@ -1358,29 +1652,40 @@ export default function ChatPage() {
 
   if (isLoading) return <div className={styles.loadingScreen}>Loading Beam...</div>;
 
-  const activeOther = activeConv?.participants.filter(Boolean).find(p => p.id !== user.id);
-  const activeConvName = activeConv?.is_group ? activeConv.name : activeOther?.username || 'Unknown User';
-  const activeConvAvatar = activeConv?.is_group ? null : activeOther?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeOther?.id}`;
+  const activeOther = activeConv?.participants.filter(Boolean).find((p) => p.id !== user.id);
+  const activeConvName = activeConv?.is_group
+    ? activeConv.name
+    : activeOther?.username || 'Unknown User';
+  const activeConvAvatar = activeConv?.is_group
+    ? null
+    : activeOther?.avatar_url ||
+      `https://api.dicebear.com/7.x/bottts/svg?seed=${activeOther?.id}`;
 
   const previewStartSec = composeStartSec;
   const previewEndSec = composeEndSec;
-  const isComposingClip = previewVideoId && (composeStartSec !== null || composeEndSec !== null);
+  const isComposingClip =
+    previewVideoId && (composeStartSec !== null || composeEndSec !== null);
 
   const buildPreviewText = (conv: Conversation) => {
     if (conv.lastMessage) {
       const lm = conv.lastMessage;
       const isMine = lm.userId === user?.id;
-      const sender = isMine ? 'You' : conv.participants.find(p => p.id === lm.userId)?.username || (conv.is_group ? 'Someone' : '');
+      const sender = isMine
+        ? 'You'
+        : conv.participants.find((p) => p.id === lm.userId)?.username ||
+          (conv.is_group ? 'Someone' : '');
       let body = '';
       if (lm.videoId) {
-        const clipPart = lm.clipStart !== null && lm.clipEnd !== null
-          ? ` ${formatTime(lm.clipStart)}–${formatTime(lm.clipEnd)}`
-          : '';
+        const clipPart =
+          lm.clipStart !== null && lm.clipEnd !== null
+            ? ` ${formatTime(lm.clipStart)}–${formatTime(lm.clipEnd)}`
+            : '';
         body = `🎬${clipPart}${lm.content ? ` · ${lm.content}` : ''}`;
       } else {
         body = lm.content || '';
       }
-      const prefix = conv.is_group && sender ? `${sender}: ` : isMine ? 'You: ' : '';
+      const prefix =
+        conv.is_group && sender ? `${sender}: ` : isMine ? 'You: ' : '';
       return `${prefix}${body}`;
     }
     return conv.is_group ? `${conv.participants.length} members` : 'Direct Message';
@@ -1388,32 +1693,60 @@ export default function ChatPage() {
 
   return (
     <div className={styles.layout} data-theme={theme}>
-
-      <aside className={`${styles.sidebar} ${isSidebarCollapsed ? styles.sidebarCollapsed : ''} ${isMobileChatOpen ? styles.mobileHidden : ''}`}>
+      <aside
+        className={`${styles.sidebar} ${isSidebarCollapsed ? styles.sidebarCollapsed : ''} ${isMobileChatOpen ? styles.mobileHidden : ''}`}
+      >
         <div className={styles.sidebarTop}>
-          <div className={styles.brand}><span>⚡</span> Beam</div>
+          <div className={styles.brand}>
+            <span>⚡</span> Beam
+          </div>
 
           <div className={styles.profileCard} onClick={() => router.push('/profile')}>
-            <img src={myProfile?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${user?.id}`} className={styles.avatar} alt="Profile" />
+            <img
+              src={
+                myProfile?.avatar_url ||
+                `https://api.dicebear.com/7.x/bottts/svg?seed=${user?.id}`
+              }
+              className={styles.avatar}
+              alt="Profile"
+            />
             <div className={styles.profileInfo}>
               <h3>{myProfile?.username || 'User'}</h3>
               <p>View Profile</p>
             </div>
           </div>
 
-          <button type="button" className={styles.copyLinkBtn} onClick={copyMyLink}>🔗 Copy My Chat Link</button>
+          <button type="button" className={styles.copyLinkBtn} onClick={copyMyLink}>
+            🔗 Copy My Chat Link
+          </button>
 
           <div>
             <div className={styles.sectionTitle}>Stories</div>
             <div className={styles.storyBar}>
               <label className={styles.addStory}>
-                <div className={styles.addStoryCircle}>+</div><span>Add</span>
-                <input type="file" accept="image/*,video/*" onChange={uploadStory} hidden />
+                <div className={styles.addStoryCircle}>+</div>
+                <span>Add</span>
+                <input
+                  type="file"
+                  accept="image/*,video/*"
+                  onChange={uploadStory}
+                  hidden
+                />
               </label>
-              {stories.map(story => (
-                <div key={story.id} className={styles.storyItem} onClick={() => setActiveStory(story)}>
+              {stories.map((story) => (
+                <div
+                  key={story.id}
+                  className={styles.storyItem}
+                  onClick={() => setActiveStory(story)}
+                >
                   <div className={styles.storyRing}>
-                    <img src={story.profiles?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${story.user_id}`} alt="" />
+                    <img
+                      src={
+                        story.profiles?.avatar_url ||
+                        `https://api.dicebear.com/7.x/bottts/svg?seed=${story.user_id}`
+                      }
+                      alt=""
+                    />
                   </div>
                   <span>{story.profiles?.username?.substring(0, 8)}</span>
                 </div>
@@ -1424,10 +1757,12 @@ export default function ChatPage() {
           <div>
             <div className={styles.sectionTitle}>Online — {onlineUsers.length}</div>
             <div className={styles.onlineList}>
-              {onlineUsers.map(u => (
+              {onlineUsers.map((u) => (
                 <div key={u.user_id} className={styles.onlineUser} title={u.username}>
                   <div className={styles.onlineDot}></div>
-                  <span>{u.username} {u.user_id === user?.id && "(You)"}</span>
+                  <span>
+                    {u.username} {u.user_id === user?.id && '(You)'}
+                  </span>
                 </div>
               ))}
             </div>
@@ -1437,15 +1772,27 @@ export default function ChatPage() {
         <div className={styles.messagesSection}>
           <div className={styles.sectionHeaderRow}>
             <div className={styles.sectionTitle}>Messages</div>
-            <button type="button" onClick={openNewChatModal} className={styles.newChatBtn} aria-label="New chat">+</button>
+            <button
+              type="button"
+              onClick={openNewChatModal}
+              className={styles.newChatBtn}
+              aria-label="New chat"
+            >
+              +
+            </button>
           </div>
 
           <div className={styles.convList}>
-            {conversations.map(conv => {
+            {conversations.map((conv) => {
               const isDm = !conv.is_group;
-              const otherUser = conv.participants.filter(Boolean).find(p => p.id !== user.id);
+              const otherUser = conv.participants
+                .filter(Boolean)
+                .find((p) => p.id !== user.id);
               const displayName = isDm ? otherUser?.username : conv.name;
-              const displayAvatar = isDm ? otherUser?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${otherUser?.id}` : null;
+              const displayAvatar = isDm
+                ? otherUser?.avatar_url ||
+                  `https://api.dicebear.com/7.x/bottts/svg?seed=${otherUser?.id}`
+                : null;
               const unread = conv.unreadCount || 0;
               const previewText = buildPreviewText(conv);
               const timeLabel = formatRelativeTime(conv.lastMessage?.createdAt);
@@ -1454,20 +1801,35 @@ export default function ChatPage() {
                 <div
                   key={conv.id}
                   className={`${styles.convItem} ${activeConv?.id === conv.id ? styles.convItemActive : ''} ${unread > 0 ? styles.convItemUnread : ''}`}
-                  onClick={() => { setActiveConv(conv); setIsMobileChatOpen(true); }}
+                  onClick={() => {
+                    setActiveConv(conv);
+                    setIsMobileChatOpen(true);
+                  }}
                 >
-                  {isDm ? <img src={displayAvatar!} className={styles.convImg} alt="" /> : <div className={styles.convAvatar}>{displayName?.substring(0, 2).toUpperCase()}</div>}
+                  {isDm ? (
+                    <img src={displayAvatar!} className={styles.convImg} alt="" />
+                  ) : (
+                    <div className={styles.convAvatar}>
+                      {displayName?.substring(0, 2).toUpperCase()}
+                    </div>
+                  )}
                   <div className={styles.convInfo}>
                     <div className={styles.convTopRow}>
-                      <h4 className={unread > 0 ? styles.convNameUnread : undefined}>{displayName}</h4>
+                      <h4 className={unread > 0 ? styles.convNameUnread : undefined}>
+                        {displayName}
+                      </h4>
                       {timeLabel && <span className={styles.convTime}>{timeLabel}</span>}
                     </div>
                     <div className={styles.convBottomRow}>
-                      <p className={`${styles.convPreview} ${unread > 0 ? styles.convPreviewUnread : ''}`}>
+                      <p
+                        className={`${styles.convPreview} ${unread > 0 ? styles.convPreviewUnread : ''}`}
+                      >
                         {previewText}
                       </p>
                       {unread > 0 && (
-                        <span className={styles.unreadBadge}>{unread > 99 ? '99+' : unread}</span>
+                        <span className={styles.unreadBadge}>
+                          {unread > 99 ? '99+' : unread}
+                        </span>
                       )}
                     </div>
                   </div>
@@ -1478,13 +1840,33 @@ export default function ChatPage() {
         </div>
 
         <div className={styles.navLinks}>
-          <button type="button" onClick={() => setSettingsOpen(true)} className={styles.navBtn}>⚙️ Settings</button>
-          <button type="button" onClick={() => router.push('/library')} className={styles.navBtn}>📚 Library</button>
-          <button type="button" onClick={() => supabase.auth.signOut()} className={`${styles.navBtn} ${styles.navBtnLogout} ${styles.navBtnFull}`}>🚪 Log Out</button>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className={styles.navBtn}
+          >
+            ⚙️ Settings
+          </button>
+          <button
+            type="button"
+            onClick={() => router.push('/library')}
+            className={styles.navBtn}
+          >
+            📚 Library
+          </button>
+          <button
+            type="button"
+            onClick={() => supabase.auth.signOut()}
+            className={`${styles.navBtn} ${styles.navBtnLogout} ${styles.navBtnFull}`}
+          >
+            🚪 Log Out
+          </button>
         </div>
       </aside>
 
-      <main className={`${styles.mainArea} ${!isMobileChatOpen ? styles.mobileHidden : ''}`}>
+      <main
+        className={`${styles.mainArea} ${!isMobileChatOpen ? styles.mobileHidden : ''}`}
+      >
         <header className={styles.header}>
           <button
             type="button"
@@ -1499,16 +1881,35 @@ export default function ChatPage() {
 
           {activeConv ? (
             <div className={styles.headerInner}>
-              <button type="button" className={styles.mobileBackBtn} onClick={() => setIsMobileChatOpen(false)} aria-label="Back to chats">←</button>
-              {activeConv.is_group
-                ? <div className={styles.convAvatar}>{activeConvName?.substring(0, 2).toUpperCase()}</div>
-                : <img src={activeConvAvatar!} className={styles.headerAvatar} alt="" />}
+              <button
+                type="button"
+                className={styles.mobileBackBtn}
+                onClick={() => setIsMobileChatOpen(false)}
+                aria-label="Back to chats"
+              >
+                ←
+              </button>
+              {activeConv.is_group ? (
+                <div className={styles.convAvatar}>
+                  {activeConvName?.substring(0, 2).toUpperCase()}
+                </div>
+              ) : (
+                <img src={activeConvAvatar!} className={styles.headerAvatar} alt="" />
+              )}
               <div className={styles.headerTitleWrap}>
                 <h2>{activeConvName}</h2>
-                {activeConv.is_group && <p>{activeConv.participants.length} members</p>}
+                {activeConv.is_group && (
+                  <p>{activeConv.participants.length} members</p>
+                )}
               </div>
               {activeConv.is_group && (
-                <button type="button" className={styles.inviteBtn} onClick={() => copyInviteLink(activeConv.invite_code)}>Invite</button>
+                <button
+                  type="button"
+                  className={styles.inviteBtn}
+                  onClick={() => copyInviteLink(activeConv.invite_code)}
+                >
+                  Invite
+                </button>
               )}
             </div>
           ) : (
@@ -1530,11 +1931,73 @@ export default function ChatPage() {
         >
           {messages.map((msg) => {
             const isMe = msg.user_id === user?.id;
-            const isClip = msg.clip_start !== null && msg.clip_end !== null;
-            const sender = activeConv?.participants.find(p => p.id === msg.user_id);
+            const sender = activeConv?.participants.find((p) => p.id === msg.user_id);
             const readStatus = getReadStatus(msg);
+
+            if (msg.deleted_for_everyone) {
+              return (
+                <div
+                  key={msg.id}
+                  className={`${styles.messageRow} ${isMe ? styles.messageRowMe : styles.messageRowOther}`}
+                >
+                  {!isMe && activeConv?.is_group && (
+                    <span className={styles.senderName}>
+                      {sender?.username || 'User'}
+                    </span>
+                  )}
+                  <div
+                    className={`${styles.bubble} ${isMe ? styles.bubbleMe : styles.bubbleOther} ${styles.deletedBubble}`}
+                  >
+                    <p className={styles.deletedText}>🚫 This message was deleted</p>
+                  </div>
+                </div>
+              );
+            }
+
+            if (msg.video_id) {
+              return (
+                <div
+                  key={msg.id}
+                  className={`${styles.messageRow} ${isMe ? styles.messageRowMe : styles.messageRowOther}`}
+                >
+                  <VideoMessage
+                    message={{
+                      id: msg.id,
+                      content: msg.content,
+                      video_id: msg.video_id,
+                      clip_start: msg.clip_start,
+                      clip_end: msg.clip_end,
+                      user_id: msg.user_id,
+                      reactions: msg.reactions,
+                      deleted_for_everyone: msg.deleted_for_everyone,
+                    }}
+                    isMe={isMe}
+                    isGroup={!!activeConv?.is_group}
+                    senderName={sender?.username || 'User'}
+                    currentUserId={user?.id || ''}
+                    onTimeUpdate={(id, t) => {
+                      messageTimesRef.current[String(id)] = t;
+                    }}
+                    onOpenMenu={(x, y, m) => openContextMenu(x, y, m)}
+                    onToggleReaction={(m, emoji) => toggleReaction(m, emoji)}
+                  />
+                  {isMe && readStatus && (
+                    <div className={styles.messageMeta}>
+                      <span
+                        className={`${styles.seenText} ${readStatus.seen ? styles.seenTextSeen : ''}`}
+                      >
+                        {readStatus.text}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
             const reactions = msg.reactions || {};
-            const reactionEntries = Object.entries(reactions).filter(([, ids]) => Array.isArray(ids) && ids.length > 0);
+            const entries = Object.entries(reactions).filter(
+              ([, ids]) => Array.isArray(ids) && ids.length > 0
+            );
 
             return (
               <div
@@ -1544,119 +2007,49 @@ export default function ChatPage() {
                   e.preventDefault();
                   openContextMenu(e.clientX, e.clientY, msg);
                 }}
+                onTouchStart={(e) => startTouchPress(e, msg)}
+                onTouchMove={cancelTouchPress}
+                onTouchEnd={cancelTouchPress}
+                onTouchCancel={cancelTouchPress}
               >
-                {!isMe && activeConv?.is_group && <span className={styles.senderName}>{sender?.username || 'User'}</span>}
-
-                {msg.deleted_for_everyone ? (
-                  <div className={`${styles.bubble} ${isMe ? styles.bubbleMe : styles.bubbleOther} ${styles.deletedBubble}`}>
-                    <p className={styles.deletedText}>🚫 This message was deleted</p>
+                {!isMe && activeConv?.is_group && (
+                  <span className={styles.senderName}>
+                    {sender?.username || 'User'}
+                  </span>
+                )}
+                <div
+                  className={`${styles.bubble} ${isMe ? styles.bubbleMe : styles.bubbleOther}`}
+                >
+                  <div className={styles.textContent}>
+                    <p>{msg.content}</p>
                   </div>
-                ) : (
-                  <div className={`${styles.bubble} ${isMe ? styles.bubbleMe : styles.bubbleOther} ${msg.video_id ? styles.bubbleVideo : ''}`}>
-                    {msg.video_id && (
-                      <>
-                        <div className={styles.videoContainer}>
-                          <YouTubePlayer
-                            videoId={msg.video_id}
-                            start={msg.clip_start}
-                            end={msg.clip_end}
-                            clipLabel={isClip ? `${formatTime(msg.clip_start!)} - ${formatTime(msg.clip_end!)}` : null}
-                            showSnapshotButton
-                            onSnapshot={(t) => openSnapshotModal(msg.video_id!, t)}
-                          />
-                          <button
-                            type="button"
-                            className={styles.menuTrigger}
-                            aria-label="Video options"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              openContextMenu(rect.left, rect.bottom + 6, msg);
-                            }}
-                          >
-                            ⋮
-                          </button>
-                        </div>
-                        <div className={styles.videoActions}>
-                          <button
-                            type="button"
-                            className={styles.actionBtn}
-                            onClick={(e) => { e.stopPropagation(); openClipModal(msg.video_id!, msg.clip_start, msg.clip_end, msg.content); }}
-                          >
-                            ✂️ Clip & Comment
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.actionBtn}
-                            onClick={(e) => { e.stopPropagation(); openClipModal(msg.video_id!, msg.clip_start, msg.clip_end, msg.content); }}
-                          >
-                            💾 Save to Library
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.actionBtn}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              playMini({ videoId: msg.video_id!, start: msg.clip_start, end: msg.clip_end, title: 'Beam mini player' });
-                            }}
-                          >
-                            🖼️ Dock
-                          </button>
-                        </div>
-                      </>
-                    )}
-                    {msg.content && (
-                      <div className={msg.video_id ? styles.videoCaption : styles.textContent}>
-                        {isClip && <span className={styles.clipBadge}>{formatTime(msg.clip_start!)} - {formatTime(msg.clip_end!)}</span>}
-                        <p>{msg.content}</p>
-                      </div>
-                    )}
+                </div>
+                {entries.length > 0 && (
+                  <div className={styles.textReactionsRow}>
+                    {entries.map(([emoji, ids]) => {
+                      const mine = ids.includes(user?.id);
+                      return (
+                        <button
+                          key={emoji}
+                          type="button"
+                          className={`${styles.reactionPill} ${mine ? styles.reactionPillMine : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleReaction(msg, emoji);
+                          }}
+                        >
+                          <span>{emoji}</span>
+                          <span className={styles.reactionCount}>{ids.length}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
-
-                {!msg.deleted_for_everyone && (
-                  <div className={styles.reactionsArea}>
-                    <div className={styles.quickReactions}>
-                      {QUICK_REACTIONS.map(emoji => {
-                        const active = (reactions[emoji] || []).includes(user?.id);
-                        return (
-                          <button
-                            key={emoji}
-                            type="button"
-                            className={`${styles.quickReactBtn} ${active ? styles.quickReactBtnActive : ''}`}
-                            onClick={(e) => { e.stopPropagation(); toggleReaction(msg, emoji); }}
-                            title={`React ${emoji}`}
-                          >
-                            {emoji}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {reactionEntries.length > 0 && (
-                      <div className={styles.reactionPills}>
-                        {reactionEntries.map(([emoji, ids]) => {
-                          const mine = ids.includes(user?.id);
-                          return (
-                            <button
-                              key={emoji}
-                              type="button"
-                              className={`${styles.reactionPill} ${mine ? styles.reactionPillMine : ''}`}
-                              onClick={(e) => { e.stopPropagation(); toggleReaction(msg, emoji); }}
-                            >
-                              <span>{emoji}</span>
-                              <span className={styles.reactionCount}>{ids.length}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {isMe && readStatus && !msg.deleted_for_everyone && (
+                {isMe && readStatus && (
                   <div className={styles.messageMeta}>
-                    <span className={`${styles.seenText} ${readStatus.seen ? styles.seenTextSeen : ''}`}>
+                    <span
+                      className={`${styles.seenText} ${readStatus.seen ? styles.seenTextSeen : ''}`}
+                    >
                       {readStatus.text}
                     </span>
                   </div>
@@ -1682,9 +2075,22 @@ export default function ChatPage() {
                 <div className={styles.composePreview}>
                   <div className={styles.composePreviewTop}>
                     <span className={styles.composePreviewLabel}>
-                      Preview {previewMeta?.title ? `— ${previewMeta.title}` : '— clip before sending'}
+                      Preview{' '}
+                      {previewMeta?.title
+                        ? `— ${previewMeta.title}`
+                        : '— clip before sending'}
                     </span>
-                    <button type="button" className={styles.clearComposeBtn} onClick={() => { setVideoUrl(''); setComposeStart(''); setComposeEnd(''); setPreviewCurrentTime(0); setPreviewDuration(0); }}>
+                    <button
+                      type="button"
+                      className={styles.clearComposeBtn}
+                      onClick={() => {
+                        setVideoUrl('');
+                        setComposeStart('');
+                        setComposeEnd('');
+                        setPreviewCurrentTime(0);
+                        setPreviewDuration(0);
+                      }}
+                    >
                       Clear
                     </button>
                   </div>
@@ -1696,8 +2102,6 @@ export default function ChatPage() {
                         start={previewStartSec}
                         end={previewEndSec}
                         showClipHint={previewDuration === 0}
-                        showSnapshotButton
-                        onSnapshot={(t) => openSnapshotModal(previewVideoId, t)}
                         onTimeUpdate={setPreviewCurrentTime}
                         onDurationChange={setPreviewDuration}
                       />
@@ -1711,7 +2115,10 @@ export default function ChatPage() {
                         currentTime={previewCurrentTime}
                         onChangeStart={(sec) => setComposeStart(formatTime(sec))}
                         onChangeEnd={(sec) => setComposeEnd(formatTime(sec))}
-                        onReset={() => { setComposeStart(''); setComposeEnd(''); }}
+                        onReset={() => {
+                          setComposeStart('');
+                          setComposeEnd('');
+                        }}
                       />
 
                       <div className={styles.composeClipRow}>
@@ -1725,7 +2132,11 @@ export default function ChatPage() {
                               onChange={(e) => setComposeStart(e.target.value)}
                               className={styles.timeInput}
                             />
-                            <button type="button" className={styles.useCurrentBtn} onClick={useCurrentAsComposeStart}>
+                            <button
+                              type="button"
+                              className={styles.useCurrentBtn}
+                              onClick={useCurrentAsComposeStart}
+                            >
                               Use current
                             </button>
                           </div>
@@ -1740,7 +2151,11 @@ export default function ChatPage() {
                               onChange={(e) => setComposeEnd(e.target.value)}
                               className={styles.timeInput}
                             />
-                            <button type="button" className={styles.useCurrentBtn} onClick={useCurrentAsComposeEnd}>
+                            <button
+                              type="button"
+                              className={styles.useCurrentBtn}
+                              onClick={useCurrentAsComposeEnd}
+                            >
                               Use current
                             </button>
                           </div>
@@ -1749,9 +2164,14 @@ export default function ChatPage() {
 
                       <div className={styles.composeBottomRow}>
                         <p className={styles.composeHint}>
-                          ▶ Click the video to play and load the timeline, or type Start/End manually. Leave blank to send full video.
+                          ▶ Click the video to play and load the timeline, or type
+                          Start/End manually. Leave blank to send full video.
                         </p>
-                        <button type="button" className={styles.actionBtn} onClick={saveComposeToLibrary}>
+                        <button
+                          type="button"
+                          className={styles.actionBtn}
+                          onClick={saveComposeToLibrary}
+                        >
                           💾 Save to Library
                         </button>
                       </div>
@@ -1782,25 +2202,43 @@ export default function ChatPage() {
           <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
             <div className={styles.settingsHeader}>
               <h2 className={styles.modalTitle}>⚙️ Settings</h2>
-              <button type="button" className={styles.settingsCloseBtn} onClick={() => setSettingsOpen(false)} aria-label="Close settings">
+              <button
+                type="button"
+                className={styles.settingsCloseBtn}
+                onClick={() => setSettingsOpen(false)}
+                aria-label="Close settings"
+              >
                 <X size={18} />
               </button>
             </div>
 
             <div className={styles.settingsProfileCard}>
-              <img src={myProfile?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${user?.id}`} className={styles.settingsAvatar} alt="" />
+              <img
+                src={
+                  myProfile?.avatar_url ||
+                  `https://api.dicebear.com/7.x/bottts/svg?seed=${user?.id}`
+                }
+                className={styles.settingsAvatar}
+                alt=""
+              />
               <div className={styles.settingsProfileInfo}>
                 <h3>{myProfile?.username || 'User'}</h3>
                 <p>{myProfile?.bio || 'Beam member'}</p>
               </div>
-              <button type="button" className={styles.settingsEditBtn} onClick={() => { setSettingsOpen(false); router.push('/profile'); }}>
+              <button
+                type="button"
+                className={styles.settingsEditBtn}
+                onClick={() => {
+                  setSettingsOpen(false);
+                  router.push('/profile');
+                }}
+              >
                 Edit
               </button>
             </div>
 
             <div className={styles.settingsSection}>
               <div className={styles.settingsTitle}>Privacy</div>
-
               <div className={styles.settingsRow}>
                 <div className={styles.settingsRowText}>
                   <span>Show online status</span>
@@ -1811,12 +2249,16 @@ export default function ChatPage() {
                   role="switch"
                   aria-checked={myProfile?.show_online !== false}
                   className={`${styles.switch} ${myProfile?.show_online !== false ? styles.switchOn : ''}`}
-                  onClick={() => updateProfileField('show_online', !(myProfile?.show_online !== false))}
+                  onClick={() =>
+                    updateProfileField(
+                      'show_online',
+                      !(myProfile?.show_online !== false)
+                    )
+                  }
                 >
                   <span className={styles.switchThumb} />
                 </button>
               </div>
-
               <div className={styles.settingsRow}>
                 <div className={styles.settingsRowText}>
                   <span>Send read receipts</span>
@@ -1827,7 +2269,12 @@ export default function ChatPage() {
                   role="switch"
                   aria-checked={myProfile?.send_read_receipts !== false}
                   className={`${styles.switch} ${myProfile?.send_read_receipts !== false ? styles.switchOn : ''}`}
-                  onClick={() => updateProfileField('send_read_receipts', !(myProfile?.send_read_receipts !== false))}
+                  onClick={() =>
+                    updateProfileField(
+                      'send_read_receipts',
+                      !(myProfile?.send_read_receipts !== false)
+                    )
+                  }
                 >
                   <span className={styles.switchThumb} />
                 </button>
@@ -1837,7 +2284,7 @@ export default function ChatPage() {
             <div className={styles.settingsSection}>
               <div className={styles.settingsTitle}>Chat theme</div>
               <div className={styles.themeGrid}>
-                {THEMES.map(t => (
+                {THEMES.map((t) => (
                   <button
                     key={t.id}
                     type="button"
@@ -1849,14 +2296,17 @@ export default function ChatPage() {
                   </button>
                 ))}
               </div>
-
               {myProfile?.chat_wallpaper_url && (
                 <div className={styles.settingsRow}>
                   <div className={styles.settingsRowText}>
                     <span>Chat wallpaper</span>
                     <small>Custom background set from a snapshot</small>
                   </div>
-                  <button type="button" className={styles.cancelBtn} onClick={() => updateProfileField('chat_wallpaper_url', null)}>
+                  <button
+                    type="button"
+                    className={styles.cancelBtn}
+                    onClick={() => updateProfileField('chat_wallpaper_url', null)}
+                  >
                     Clear
                   </button>
                 </div>
@@ -1883,7 +2333,11 @@ export default function ChatPage() {
             </div>
 
             <div className={styles.settingsFooter}>
-              <button type="button" onClick={() => supabase.auth.signOut()} className={`${styles.navBtn} ${styles.navBtnLogout}`}>
+              <button
+                type="button"
+                onClick={() => supabase.auth.signOut()}
+                className={`${styles.navBtn} ${styles.navBtnLogout}`}
+              >
                 🚪 Log Out
               </button>
             </div>
@@ -1892,23 +2346,33 @@ export default function ChatPage() {
       )}
 
       {snapshotTarget && (
-        <div className={styles.modalOverlay} onClick={() => { if (!snapshotSaving) { setSnapshotTarget(null); setSnapshotNote(''); } }}>
+        <div
+          className={styles.modalOverlay}
+          onClick={() => {
+            if (!snapshotSaving) {
+              setSnapshotTarget(null);
+              setSnapshotNote('');
+            }
+          }}
+        >
           <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
             <h2 className={styles.modalTitle}>📸 Save Snapshot</h2>
-
             <div className={styles.snapshotPreview}>
               <img
-                src={snapshotMeta?.thumbnailUrl || getYouTubeThumbnail(snapshotTarget.videoId)}
+                src={
+                  snapshotMeta?.thumbnailUrl ||
+                  getYouTubeThumbnail(snapshotTarget.videoId)
+                }
                 alt=""
                 className={styles.snapshotPreviewImg}
               />
-              <span className={styles.snapshotPreviewTime}>{formatTime(snapshotTarget.time)}</span>
+              <span className={styles.snapshotPreviewTime}>
+                {formatTime(snapshotTarget.time)}
+              </span>
             </div>
-
             {snapshotMeta?.title && (
               <div className={styles.modalVideoTitle}>{snapshotMeta.title}</div>
             )}
-
             <div className={styles.modalField}>
               <label>Note (optional)</label>
               <input
@@ -1919,17 +2383,18 @@ export default function ChatPage() {
                 placeholder="e.g., great explanation here"
               />
             </div>
-
             <p className={styles.composeHint}>
-              Save a timestamp snapshot (clickable, zero storage) or capture the actual current tab as a PNG
-              (desktop browsers only, asks permission).
+              Save a timestamp snapshot (clickable, zero storage) or capture the
+              actual current tab as a PNG (desktop browsers only, asks permission).
             </p>
-
             <div className={styles.modalButtons}>
               <button
                 type="button"
                 className={styles.cancelBtn}
-                onClick={() => { setSnapshotTarget(null); setSnapshotNote(''); }}
+                onClick={() => {
+                  setSnapshotTarget(null);
+                  setSnapshotNote('');
+                }}
                 disabled={snapshotSaving}
               >
                 Cancel
@@ -1959,20 +2424,66 @@ export default function ChatPage() {
         <div className={styles.modalOverlay}>
           <div className={styles.modalContent}>
             <h2 className={styles.modalTitle}>New Message</h2>
-            <input type="text" placeholder="Search users..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className={styles.modalInput} />
-            {selectedUsers.length > 1 && <input type="text" placeholder="Group Name (Optional)" value={groupName} onChange={(e) => setGroupName(e.target.value)} className={styles.modalInput} />}
+            <input
+              type="text"
+              placeholder="Search users..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className={styles.modalInput}
+            />
+            {selectedUsers.length > 1 && (
+              <input
+                type="text"
+                placeholder="Group Name (Optional)"
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+                className={styles.modalInput}
+              />
+            )}
             <div className={styles.searchUserList}>
-              {allUsers.filter(u => u.username.toLowerCase().includes(searchQuery.toLowerCase())).map(u => (
-                <label key={u.id} className={styles.userCheckboxLabel}>
-                  <input type="checkbox" checked={selectedUsers.includes(u.id)} onChange={(e) => e.target.checked ? setSelectedUsers([...selectedUsers, u.id]) : setSelectedUsers(selectedUsers.filter(id => id !== u.id))} />
-                  <img src={u.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${u.id}`} className={styles.userRowAvatar} alt="" />
-                  <span>{u.username}</span>
-                </label>
-              ))}
+              {allUsers
+                .filter((u) =>
+                  u.username.toLowerCase().includes(searchQuery.toLowerCase())
+                )
+                .map((u) => (
+                  <label key={u.id} className={styles.userCheckboxLabel}>
+                    <input
+                      type="checkbox"
+                      checked={selectedUsers.includes(u.id)}
+                      onChange={(e) =>
+                        e.target.checked
+                          ? setSelectedUsers([...selectedUsers, u.id])
+                          : setSelectedUsers(
+                              selectedUsers.filter((id) => id !== u.id)
+                            )
+                      }
+                    />
+                    <img
+                      src={
+                        u.avatar_url ||
+                        `https://api.dicebear.com/7.x/bottts/svg?seed=${u.id}`
+                      }
+                      className={styles.userRowAvatar}
+                      alt=""
+                    />
+                    <span>{u.username}</span>
+                  </label>
+                ))}
             </div>
             <div className={styles.modalButtons}>
-              <button type="button" onClick={() => setNewChatModalOpen(false)} className={styles.cancelBtn}>Cancel</button>
-              <button type="button" onClick={handleCreateChat} className={styles.confirmBtn} disabled={selectedUsers.length === 0 || isCreatingChat}>
+              <button
+                type="button"
+                onClick={() => setNewChatModalOpen(false)}
+                className={styles.cancelBtn}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleCreateChat}
+                className={styles.confirmBtn}
+                disabled={selectedUsers.length === 0 || isCreatingChat}
+              >
                 {isCreatingChat ? 'Creating...' : 'Start Chat'}
               </button>
             </div>
@@ -1981,28 +2492,129 @@ export default function ChatPage() {
       )}
 
       {contextMenu && contextMenu.message && (
-        <div className={styles.contextMenu} style={{ top: contextMenu.y, left: contextMenu.x }} onClick={(e) => e.stopPropagation()}>
-          {contextMenu.message.video_id && !contextMenu.message.deleted_for_everyone && (
-            <>
-              <button type="button" className={styles.contextMenuItem} onClick={() => openClipModal(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end, contextMenu.message!.content)}>
-                ✂️ Clip & Comment
-              </button>
-              <button type="button" className={styles.contextMenuItem} onClick={() => openClipModal(contextMenu.message!.video_id!, contextMenu.message!.clip_start, contextMenu.message!.clip_end, contextMenu.message!.content)}>
-                💾 Save to Library
-              </button>
-              <button type="button" className={styles.contextMenuItem} onClick={() => { playMini({ videoId: contextMenu.message!.video_id!, start: contextMenu.message!.clip_start, end: contextMenu.message!.clip_end, title: 'Beam mini player' }); setContextMenu(null); }}>
-                🖼️ Open in Mini Player
-              </button>
-              <button type="button" className={styles.contextMenuItem} onClick={() => copyClipLink(contextMenu.message!)}>
-                🔗 Copy Clip Link
-              </button>
-            </>
+        <div
+          className={styles.contextMenu}
+          style={{ top: contextMenu.y, left: contextMenu.x }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {!contextMenu.message.deleted_for_everyone && (
+            <div className={styles.menuReactionBar}>
+              {MENU_REACTIONS.map((emoji) => {
+                const active = (
+                  contextMenu.message!.reactions?.[emoji] || []
+                ).includes(user?.id);
+                return (
+                  <button
+                    key={emoji}
+                    type="button"
+                    className={`${styles.menuReactionBtn} ${active ? styles.menuReactionBtnActive : ''}`}
+                    onClick={() => {
+                      toggleReaction(contextMenu.message!, emoji);
+                      setContextMenu(null);
+                    }}
+                  >
+                    {emoji}
+                  </button>
+                );
+              })}
+            </div>
           )}
-          {contextMenu.message.user_id === user?.id && !contextMenu.message.deleted_for_everyone && (
-            <button type="button" className={`${styles.contextMenuItem} ${styles.contextMenuDanger}`} onClick={() => deleteMessage(contextMenu.message!)}>
-              🗑️ Delete Message
-            </button>
-          )}
+
+          {contextMenu.message.video_id &&
+            !contextMenu.message.deleted_for_everyone && (
+              <>
+                {(() => {
+                  const live =
+                    messageTimesRef.current[String(contextMenu.message!.id)];
+                  const snapTime =
+                    live && live > 0
+                      ? live
+                      : contextMenu.message!.clip_start ?? 0;
+                  return (
+                    <button
+                      type="button"
+                      className={styles.contextMenuItem}
+                      onClick={() => {
+                        openSnapshotModal(
+                          contextMenu.message!.video_id!,
+                          snapTime
+                        );
+                        setContextMenu(null);
+                      }}
+                    >
+                      📸 Save Snapshot ({formatTime(snapTime)})
+                    </button>
+                  );
+                })()}
+
+                <button
+                  type="button"
+                  className={styles.contextMenuItem}
+                  onClick={() =>
+                    openClipModal(
+                      contextMenu.message!.video_id!,
+                      contextMenu.message!.clip_start,
+                      contextMenu.message!.clip_end,
+                      contextMenu.message!.content
+                    )
+                  }
+                >
+                  ✂️ Clip & Comment
+                </button>
+                <button
+                  type="button"
+                  className={styles.contextMenuItem}
+                  onClick={() =>
+                    openClipModal(
+                      contextMenu.message!.video_id!,
+                      contextMenu.message!.clip_start,
+                      contextMenu.message!.clip_end,
+                      contextMenu.message!.content
+                    )
+                  }
+                >
+                  💾 Save to Library
+                </button>
+                <button
+                  type="button"
+                  className={styles.contextMenuItem}
+                  onClick={() => {
+                    const live =
+                      messageTimesRef.current[String(contextMenu.message!.id)];
+                    playMini({
+                      videoId: contextMenu.message!.video_id!,
+                      start:
+                        live && live > 0
+                          ? Math.floor(live)
+                          : contextMenu.message!.clip_start,
+                      end: contextMenu.message!.clip_end,
+                      title: 'Beam mini player',
+                    });
+                    setContextMenu(null);
+                  }}
+                >
+                  🖼️ Open in Mini Player
+                </button>
+                <button
+                  type="button"
+                  className={styles.contextMenuItem}
+                  onClick={() => copyClipLink(contextMenu.message!)}
+                >
+                  🔗 Copy Clip Link
+                </button>
+              </>
+            )}
+
+          {contextMenu.message.user_id === user?.id &&
+            !contextMenu.message.deleted_for_everyone && (
+              <button
+                type="button"
+                className={`${styles.contextMenuItem} ${styles.contextMenuDanger}`}
+                onClick={() => deleteMessage(contextMenu.message!)}
+              >
+                🗑️ Delete Message
+              </button>
+            )}
         </div>
       )}
 
@@ -2010,24 +2622,19 @@ export default function ChatPage() {
         <div className={styles.modalOverlay}>
           <div className={styles.modalContent}>
             <h2 className={styles.modalTitle}>✂️ Clip & Comment</h2>
-
             {clipMeta?.title && (
               <div className={styles.modalVideoTitle}>{clipMeta.title}</div>
             )}
-
             <div className={styles.composeVideoWrap} style={{ width: '100%' }}>
               <YouTubePlayer
                 videoId={clipVideoId}
                 start={clipStartSec}
                 end={clipEndSec}
                 showClipHint={clipDuration === 0}
-                showSnapshotButton
-                onSnapshot={(t) => openSnapshotModal(clipVideoId, t)}
                 onTimeUpdate={setClipCurrentTime}
                 onDurationChange={setClipDuration}
               />
             </div>
-
             <ClipRangeSlider
               duration={clipDuration}
               start={clipStartSec}
@@ -2035,51 +2642,112 @@ export default function ChatPage() {
               currentTime={clipCurrentTime}
               onChangeStart={(sec) => setClipStart(formatTime(sec))}
               onChangeEnd={(sec) => setClipEnd(formatTime(sec))}
-              onReset={() => { setClipStart('0:00'); setClipEnd('0:30'); }}
+              onReset={() => {
+                setClipStart('0:00');
+                setClipEnd('0:30');
+              }}
             />
-
             <div className={styles.timeInputs}>
               <div className={styles.timeField}>
                 <label>Start Time (M:SS)</label>
                 <div className={styles.composeTimeInputRow}>
-                  <input type="text" value={clipStart} onChange={(e) => setClipStart(e.target.value)} className={styles.timeInput} placeholder="0:00" />
-                  <button type="button" className={styles.useCurrentBtn} onClick={() => setClipStart(formatTime(clipCurrentTime))}>Use current</button>
+                  <input
+                    type="text"
+                    value={clipStart}
+                    onChange={(e) => setClipStart(e.target.value)}
+                    className={styles.timeInput}
+                    placeholder="0:00"
+                  />
+                  <button
+                    type="button"
+                    className={styles.useCurrentBtn}
+                    onClick={() => setClipStart(formatTime(clipCurrentTime))}
+                  >
+                    Use current
+                  </button>
                 </div>
               </div>
               <div className={styles.timeField}>
                 <label>End Time (M:SS)</label>
                 <div className={styles.composeTimeInputRow}>
-                  <input type="text" value={clipEnd} onChange={(e) => setClipEnd(e.target.value)} className={styles.timeInput} placeholder="0:30" />
-                  <button type="button" className={styles.useCurrentBtn} onClick={() => setClipEnd(formatTime(clipCurrentTime))}>Use current</button>
+                  <input
+                    type="text"
+                    value={clipEnd}
+                    onChange={(e) => setClipEnd(e.target.value)}
+                    className={styles.timeInput}
+                    placeholder="0:30"
+                  />
+                  <button
+                    type="button"
+                    className={styles.useCurrentBtn}
+                    onClick={() => setClipEnd(formatTime(clipCurrentTime))}
+                  >
+                    Use current
+                  </button>
                 </div>
               </div>
             </div>
-
             <div className={styles.modalField}>
               <label>Comment</label>
-              <input type="text" value={clipComment} onChange={(e) => setClipComment(e.target.value)} className={styles.modalInput} placeholder="Bro check this part..." />
+              <input
+                type="text"
+                value={clipComment}
+                onChange={(e) => setClipComment(e.target.value)}
+                className={styles.modalInput}
+                placeholder="Bro check this part..."
+              />
             </div>
-
             <div className={styles.modalField}>
               <label>Save to Section (used when saving to library)</label>
-              <select value={clipSectionId} onChange={(e) => setClipSectionId(e.target.value)} className={styles.modalSelect}>
+              <select
+                value={clipSectionId}
+                onChange={(e) => setClipSectionId(e.target.value)}
+                className={styles.modalSelect}
+              >
                 <option value="">-- Uncategorized --</option>
-                {mySections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                {mySections.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
               </select>
             </div>
-
             <div className={styles.modalButtons}>
-              <button type="button" onClick={() => setClipModalOpen(false)} className={styles.cancelBtn}>Cancel</button>
-              <button type="button" onClick={saveClipFromModal} className={styles.secondaryBtn}>💾 Save to Library</button>
-              <button type="button" onClick={sendClipFromModal} className={styles.confirmBtn}>Send Clip</button>
+              <button
+                type="button"
+                onClick={() => setClipModalOpen(false)}
+                className={styles.cancelBtn}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={saveClipFromModal}
+                className={styles.secondaryBtn}
+              >
+                💾 Save to Library
+              </button>
+              <button
+                type="button"
+                onClick={sendClipFromModal}
+                className={styles.confirmBtn}
+              >
+                Send Clip
+              </button>
             </div>
           </div>
         </div>
       )}
 
       {activeStory && (
-        <div className={`${styles.modalOverlay} ${styles.storyOverlay}`} onClick={() => setActiveStory(null)}>
-          <div className={styles.storyViewerContainer} onClick={(e) => e.stopPropagation()}>
+        <div
+          className={`${styles.modalOverlay} ${styles.storyOverlay}`}
+          onClick={() => setActiveStory(null)}
+        >
+          <div
+            className={styles.storyViewerContainer}
+            onClick={(e) => e.stopPropagation()}
+          >
             {activeStory.kind === 'youtube' && activeStory.video_id ? (
               <div className={styles.storyYoutubeWrap}>
                 <YouTubePlayer
@@ -2093,31 +2761,69 @@ export default function ChatPage() {
               </div>
             ) : activeStory.image_url ? (
               activeStory.image_url.match(/\.(mp4|webm|ogg)$/i) ? (
-                <video src={activeStory.image_url} className={styles.storyImage} autoPlay loop controls playsInline />
+                <video
+                  src={activeStory.image_url}
+                  className={styles.storyImage}
+                  autoPlay
+                  loop
+                  controls
+                  playsInline
+                />
               ) : (
-                <img src={activeStory.image_url} className={styles.storyImage} alt="" />
+                <img
+                  src={activeStory.image_url}
+                  className={styles.storyImage}
+                  alt=""
+                />
               )
             ) : null}
-
             <div className={styles.storyHeader}>
               <div className={styles.storyUserInfo}>
-                <img src={activeStory.profiles?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeStory.user_id}`} className={styles.storyAvatar} alt="" />
+                <img
+                  src={
+                    activeStory.profiles?.avatar_url ||
+                    `https://api.dicebear.com/7.x/bottts/svg?seed=${activeStory.user_id}`
+                  }
+                  className={styles.storyAvatar}
+                  alt=""
+                />
                 <span>{activeStory.profiles?.username}</span>
               </div>
-              <button type="button" onClick={() => setActiveStory(null)} className={styles.closeStoryBtn} aria-label="Close story">✕</button>
+              <button
+                type="button"
+                onClick={() => setActiveStory(null)}
+                className={styles.closeStoryBtn}
+                aria-label="Close story"
+              >
+                ✕
+              </button>
             </div>
             <div className={styles.storyLikeWrapper}>
-              <button type="button" onClick={toggleLike} className={styles.likeBtn}>
-                {hasLiked ? '❤️' : '🤍'} {activeStoryLikes > 0 && activeStoryLikes}
+              <button
+                type="button"
+                onClick={toggleLike}
+                className={styles.likeBtn}
+              >
+                {hasLiked ? '❤️' : '🤍'}{' '}
+                {activeStoryLikes > 0 && activeStoryLikes}
               </button>
             </div>
             <div className={styles.storyCommentSection}>
               <div className={styles.storyCommentList}>
-                {storyComments.map(comment => (
+                {storyComments.map((comment) => (
                   <div key={comment.id} className={styles.storyCommentItem}>
-                    <img src={comment.profiles?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${comment.user_id}`} className={styles.storyCommentAvatar} alt="" />
+                    <img
+                      src={
+                        comment.profiles?.avatar_url ||
+                        `https://api.dicebear.com/7.x/bottts/svg?seed=${comment.user_id}`
+                      }
+                      className={styles.storyCommentAvatar}
+                      alt=""
+                    />
                     <div>
-                      <span className={styles.storyCommentName}>{comment.profiles?.username}</span>
+                      <span className={styles.storyCommentName}>
+                        {comment.profiles?.username}
+                      </span>
                       <p className={styles.storyCommentText}>{comment.content}</p>
                     </div>
                   </div>
@@ -2129,17 +2835,29 @@ export default function ChatPage() {
                   placeholder="Reply to story..."
                   value={newStoryComment}
                   onChange={(e) => setNewStoryComment(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && submitStoryComment()}
+                  onKeyDown={(e) =>
+                    e.key === 'Enter' && submitStoryComment()
+                  }
                   className={styles.storyCommentInput}
                 />
-                <button type="button" onClick={submitStoryComment} className={styles.storyCommentSend}>Send</button>
+                <button
+                  type="button"
+                  onClick={submitStoryComment}
+                  className={styles.storyCommentSend}
+                >
+                  Send
+                </button>
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {toast && <div className={styles.toast} role="status">{toast}</div>}
+      {toast && (
+        <div className={styles.toast} role="status">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,0 +1,148 @@
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: min(440px, 82vw);
+}
+.wrapMe { align-self: flex-end; align-items: flex-end; }
+.wrapOther { align-self: flex-start; align-items: flex-start; }
+.senderName { font-size: 0.72rem; color: #a1a1aa; margin-left: 4px; }
+
+.card {
+  position: relative;
+  background: #0f0f12;
+  border: 1px solid #27272a;
+  border-radius: 12px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.videoWrap {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.moreBtn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 6;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.moreBtn:hover { background: rgba(0, 0, 0, 0.92); }
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 2px;
+  min-height: 26px;
+}
+
+.caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  font-size: 0.8rem;
+  color: #e4e4e7;
+}
+
+.captionText {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.clipBadge {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.reactBtn {
+  background: transparent;
+  border: 1px solid #27272a;
+  color: #e4e4e7;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+.reactBtn:hover { background: #27272a; }
+
+.pickerBar {
+  position: absolute;
+  right: 6px;
+  bottom: 36px;
+  z-index: 7;
+  display: flex;
+  gap: 4px;
+  padding: 5px 6px;
+  background: #18181b;
+  border: 1px solid #3f3f46;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+.pickerEmoji {
+  background: transparent;
+  border: none;
+  font-size: 1.05rem;
+  cursor: pointer;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.pickerEmoji:hover { background: #27272a; transform: scale(1.1); }
+.pickerEmojiActive { background: rgba(59, 130, 246, 0.25); }
+
+.reactionRow {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 0 2px 2px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #18181b;
+  border: 1px solid #27272a;
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 0.74rem;
+  color: #f4f4f5;
+  cursor: pointer;
+}
+.pillMine {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: #3b82f6;
+}
+.pillCount { font-size: 0.68rem; color: #a1a1aa; font-weight: 700; }

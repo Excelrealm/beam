@@ -14,6 +14,8 @@ interface YouTubePlayerProps {
   channel?: string | null;
   showClipHint?: boolean;
   autoPlay?: boolean;
+  showPiPButton?: boolean;
+  // kept optional for backward compatibility; not rendered
   showSnapshotButton?: boolean;
   onSnapshot?: (seconds: number) => void;
   onTimeUpdate?: (seconds: number) => void;
@@ -43,16 +45,13 @@ function loadYouTubeApi(): Promise<any> {
       tag.src = 'https://www.youtube.com/iframe_api';
       document.head.appendChild(tag);
     }
-
     const prev = window.onYouTubeIframeAPIReady;
     window.onYouTubeIframeAPIReady = () => {
       if (typeof prev === 'function') prev();
       if (window.YT) resolve(window.YT);
     };
-
     if (window.YT && window.YT.Player) resolve(window.YT);
   });
-
   return ytApiPromise;
 }
 
@@ -66,8 +65,7 @@ export default function YouTubePlayer({
   channel,
   showClipHint = false,
   autoPlay = false,
-  showSnapshotButton = false,
-  onSnapshot,
+  showPiPButton = false,
   onTimeUpdate,
   onDurationChange,
   onReady,
@@ -81,27 +79,23 @@ export default function YouTubePlayer({
 
   const rawId = useId();
   const playerId = `yt-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-
   const playerRef = useRef<any>(null);
   const intervalRef = useRef<number | null>(null);
 
   const startRef = useRef(start);
   const endRef = useRef(end);
-  const stopAtEndRef = useRef(stopAtEnd);
-  const onTimeUpdateRef = useRef(onTimeUpdate);
-  const onDurationChangeRef = useRef(onDurationChange);
-  const onReadyRef = useRef(onReady);
+  const stopRef = useRef(stopAtEnd);
+  const timeRef = useRef(onTimeUpdate);
+  const durRef = useRef(onDurationChange);
+  const readyRef = useRef(onReady);
 
   useEffect(() => { startRef.current = start; }, [start]);
   useEffect(() => { endRef.current = end; }, [end]);
-  useEffect(() => { stopAtEndRef.current = stopAtEnd; }, [stopAtEnd]);
-  useEffect(() => { onTimeUpdateRef.current = onTimeUpdate; }, [onTimeUpdate]);
-  useEffect(() => { onDurationChangeRef.current = onDurationChange; }, [onDurationChange]);
-  useEffect(() => { onReadyRef.current = onReady; }, [onReady]);
-
-  useEffect(() => {
-    setPlaying(autoPlay);
-  }, [videoId, autoPlay]);
+  useEffect(() => { stopRef.current = stopAtEnd; }, [stopAtEnd]);
+  useEffect(() => { timeRef.current = onTimeUpdate; }, [onTimeUpdate]);
+  useEffect(() => { durRef.current = onDurationChange; }, [onDurationChange]);
+  useEffect(() => { readyRef.current = onReady; }, [onReady]);
+  useEffect(() => { setPlaying(autoPlay); }, [videoId, autoPlay]);
 
   const clearIntervalSafe = () => {
     if (intervalRef.current !== null) {
@@ -112,29 +106,26 @@ export default function YouTubePlayer({
 
   useEffect(() => {
     if (!playing) return;
-
     let destroyed = false;
 
     const init = async () => {
       try {
         const YT = await loadYouTubeApi();
         if (destroyed) return;
-
         const container = document.getElementById(playerId);
         if (!container) return;
 
         const playerVars: any = {
-          autoplay: autoPlay ? 1 : 1,
+          autoplay: 1,
           controls: 1,
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
         };
-
         if (startRef.current !== null && startRef.current !== undefined) {
           playerVars.start = Math.max(0, Math.floor(startRef.current));
         }
-        if (stopAtEndRef.current && endRef.current !== null && endRef.current !== undefined) {
+        if (stopRef.current && endRef.current !== null && endRef.current !== undefined) {
           playerVars.end = Math.max(0, Math.floor(endRef.current));
         }
 
@@ -146,12 +137,10 @@ export default function YouTubePlayer({
               playerRef.current = e.target;
               try {
                 const dur = e.target.getDuration?.();
-                if (typeof dur === 'number' && dur > 0) {
-                  onDurationChangeRef.current?.(dur);
-                }
-              } catch { /* ignore */ }
-              try { e.target.playVideo(); } catch { /* ignore */ }
-              onReadyRef.current?.();
+                if (typeof dur === 'number' && dur > 0) durRef.current?.(dur);
+              } catch {}
+              try { e.target.playVideo(); } catch {}
+              readyRef.current?.();
             },
             onStateChange: (e: any) => {
               if (e.data === 1) {
@@ -161,14 +150,14 @@ export default function YouTubePlayer({
                   if (p && typeof p.getCurrentTime === 'function') {
                     const t = p.getCurrentTime();
                     if (typeof t === 'number') {
-                      onTimeUpdateRef.current?.(t);
+                      timeRef.current?.(t);
                       if (
-                        stopAtEndRef.current &&
+                        stopRef.current &&
                         endRef.current !== null &&
                         endRef.current !== undefined &&
                         t >= endRef.current
                       ) {
-                        try { p.pauseVideo(); } catch { /* ignore */ }
+                        try { p.pauseVideo(); } catch {}
                         clearIntervalSafe();
                       }
                     }
@@ -179,13 +168,12 @@ export default function YouTubePlayer({
                 const p = playerRef.current;
                 if (p && typeof p.getCurrentTime === 'function') {
                   const t = p.getCurrentTime();
-                  if (typeof t === 'number') onTimeUpdateRef.current?.(t);
+                  if (typeof t === 'number') timeRef.current?.(t);
                 }
               }
             },
           },
         });
-
         playerRef.current = player;
       } catch (err) {
         console.error('YouTube player init failed', err);
@@ -197,10 +185,21 @@ export default function YouTubePlayer({
     return () => {
       destroyed = true;
       clearIntervalSafe();
-      try { playerRef.current?.destroy?.(); } catch { /* ignore */ }
+      try { playerRef.current?.destroy?.(); } catch {}
       playerRef.current = null;
     };
-  }, [playing, videoId, playerId, autoPlay]);
+  }, [playing, videoId, playerId]);
+
+  const requestPiP = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      const iframe = playerRef.current?.getIframe?.() as HTMLIFrameElement | undefined;
+      if (iframe && document.pictureInPictureEnabled) {
+        if (document.pictureInPictureElement) await document.exitPictureInPicture();
+        else await (iframe as any).requestPictureInPicture();
+      }
+    } catch {}
+  };
 
   if (!playing) {
     return (
@@ -220,15 +219,11 @@ export default function YouTubePlayer({
           alt={titleText || 'Video thumbnail'}
           loading="lazy"
         />
-
         {clipLabel && <div className={styles.clipPill}>{clipLabel}</div>}
-
         {showClipHint && (
           <div className={styles.playToClipHint}>▶ Play to load clip slider</div>
         )}
-
         <div className={styles.playButton}>▶</div>
-
         {(titleText || channelText) && (
           <div className={styles.metaOverlay}>
             {titleText && <div className={styles.metaTitle}>{titleText}</div>}
@@ -242,20 +237,17 @@ export default function YouTubePlayer({
   return (
     <div className={styles.playerWrapper}>
       <div id={playerId} className={styles.playerHost} />
-
-      {showSnapshotButton && onSnapshot && (
-        <button
-          type="button"
-          className={styles.snapshotBtn}
-          onClick={(e) => {
-            e.stopPropagation();
-            const p = playerRef.current;
-            const t = p && typeof p.getCurrentTime === 'function' ? p.getCurrentTime() : 0;
-            onSnapshot(typeof t === 'number' ? t : 0);
-          }}
-        >
-          📸
-        </button>
+      {showPiPButton && (
+        <div className={styles.playerOverlayButtons}>
+          <button
+            type="button"
+            className={styles.overlayBtn}
+            onClick={requestPiP}
+            title="Picture-in-Picture"
+          >
+            ⧉
+          </button>
+        </div>
       )}
     </div>
   );

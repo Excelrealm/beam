@@ -1344,3 +1344,103 @@
   align-items: center;
   justify-content: center;
 }
+
+.menuReactionBar {
+  display: flex;
+  gap: 2px;
+  padding: 4px 6px 6px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+}
+.menuReactionBtn {
+  background: transparent;
+  border: none;
+  font-size: 1.1rem;
+  cursor: pointer;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.menuReactionBtn:hover { background: var(--surface-hover); transform: scale(1.1); }
+.menuReactionBtnActive { background: var(--accent-soft-bg); }
+
+.textReactionsRow {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  align-self: inherit;
+}
+.messageRowMe .textReactionsRow { align-self: flex-end; }
+.messageRowOther .textReactionsRow { align-self: flex-start; }
+
+.snapshotPreview {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #000;
+}
+.snapshotPreviewImg { width: 100%; display: block; }
+.snapshotPreviewTime {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #93c5fd;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.menuReactionBar {
+  display: flex;
+  gap: 2px;
+  padding: 4px 6px 6px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+}
+.menuReactionBtn {
+  background: transparent;
+  border: none;
+  font-size: 1.1rem;
+  cursor: pointer;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.menuReactionBtn:hover { background: var(--surface-hover); transform: scale(1.1); }
+.menuReactionBtnActive { background: var(--accent-soft-bg); }
+
+.textReactionsRow {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  align-self: inherit;
+}
+.messageRowMe .textReactionsRow { align-self: flex-end; }
+.messageRowOther .textReactionsRow { align-self: flex-start; }
+
+
+.snapshotPreviewImg { width: 100%; display: block; }
+.snapshotPreviewTime {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #93c5fd;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
