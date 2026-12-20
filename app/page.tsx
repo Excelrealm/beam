@@ -5,7 +5,7 @@ import { createClient } from '@/lib/supabase/client';
 import YouTubePlayer from '@/components/YouTubePlayer';
 import ClipRangeSlider from '@/components/ClipRangeSlider';
 import { useRouter } from 'next/navigation';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import styles from './page.module.css';
 import { useVideoMeta } from '@/lib/video-meta';
 
@@ -13,6 +13,7 @@ const supabase = createClient();
 
 interface Message {
   id: number | string;
+  created_at?: string;
   content: string | null;
   video_id: string | null;
   clip_start: number | null;
@@ -20,7 +21,17 @@ interface Message {
   user_id: string;
   conversation_id: number;
 }
-interface Profile { id: string; username: string; avatar_url: string; }
+interface Profile {
+  id: string;
+  username: string;
+  avatar_url: string;
+  show_online?: boolean;
+  send_read_receipts?: boolean;
+  theme?: string;
+}
+interface Participant extends Profile {
+  last_read_at?: string | null;
+}
 interface LastMessage {
   content: string | null;
   videoId: string | null;
@@ -35,7 +46,7 @@ interface Conversation {
   is_group: boolean;
   invite_code: string;
   created_at?: string;
-  participants: Profile[];
+  participants: Participant[];
   lastReadAt?: string | null;
   unreadCount?: number;
   lastMessage?: LastMessage | null;
@@ -43,6 +54,15 @@ interface Conversation {
 interface Story { id: number; image_url: string; user_id: string; profiles: { username: string; avatar_url: string }; }
 interface StoryComment { id: number; content: string; user_id: string; profiles: { username: string; avatar_url: string }; }
 interface OnlineUser { user_id: string; username: string; }
+
+const THEMES = [
+  { id: 'dark', label: 'Dark', bg: '#09090b', accent: '#3b82f6' },
+  { id: 'midnight', label: 'Midnight', bg: '#071226', accent: '#3b82f6' },
+  { id: 'emerald', label: 'Emerald', bg: '#04140e', accent: '#10b981' },
+  { id: 'violet', label: 'Violet', bg: '#0d0716', accent: '#8b5cf6' },
+  { id: 'rose', label: 'Rose', bg: '#15070c', accent: '#f43f5e' },
+  { id: 'light', label: 'Light', bg: '#f5f5f7', accent: '#2563eb' },
+];
 
 function formatTime(seconds: number) {
   const h = Math.floor(seconds / 3600);
@@ -128,6 +148,37 @@ export default function ChatPage() {
     toastTimer.current = window.setTimeout(() => setToast(null), 2200);
   }, []);
   useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current); }, []);
+
+  // Settings
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [theme, setTheme] = useState<string>(() => {
+    if (typeof window === 'undefined') return 'dark';
+    try { return window.localStorage.getItem('beam:theme') || 'dark'; } catch { return 'dark'; }
+  });
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try { return window.localStorage.getItem('beam:sound') !== '0'; } catch { return true; }
+  });
+  const soundEnabledRef = useRef(soundEnabled);
+  useEffect(() => { soundEnabledRef.current = soundEnabled; }, [soundEnabled]);
+
+  const playBeep = useCallback(() => {
+    try {
+      const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = 880;
+      gain.gain.value = 0.05;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.15);
+      setTimeout(() => { try { ctx.close(); } catch { /* ignore */ } }, 300);
+    } catch { /* ignore */ }
+  }, []);
 
   useEffect(() => {
     try {
@@ -257,7 +308,30 @@ export default function ChatPage() {
     if (!user) return;
     const nowIso = new Date().toISOString();
     setConversations(prev =>
-      prev.map(c => (c.id === convId ? { ...c, unreadCount: 0, lastReadAt: nowIso } : c))
+      prev.map(c =>
+        c.id === convId
+          ? {
+              ...c,
+              unreadCount: 0,
+              lastReadAt: nowIso,
+              participants: c.participants.map(p =>
+                p.id === user.id ? { ...p, last_read_at: nowIso } : p
+              ),
+            }
+          : c
+      )
+    );
+    setActiveConv(prev =>
+      prev && prev.id === convId
+        ? {
+            ...prev,
+            unreadCount: 0,
+            lastReadAt: nowIso,
+            participants: prev.participants.map(p =>
+              p.id === user.id ? { ...p, last_read_at: nowIso } : p
+            ),
+          }
+        : prev
     );
     try {
       await supabase
@@ -265,23 +339,26 @@ export default function ChatPage() {
         .update({ last_read_at: nowIso })
         .eq('conversation_id', convId)
         .eq('user_id', user.id);
-    } catch {
-      // ignore network errors — local state already updated
-    }
+    } catch { /* ignore */ }
   }, [user]);
+
+  const fetchConversationsRef = useRef<(() => void) | null>(null);
 
   const bumpConversationWithMessage = useCallback((newMsg: Message) => {
     if (!user) return;
     setConversations(prev => {
       const exists = prev.find(c => c.id === newMsg.conversation_id);
       if (!exists) {
-        // New conversation we weren't tracking yet — refetch from server
         fetchConversationsRef.current?.();
         return prev;
       }
 
       const isMine = newMsg.user_id === user.id;
       const viewing = isChatVisibleNow(newMsg.conversation_id);
+
+      if (!isMine && !viewing && soundEnabledRef.current) {
+        playBeep();
+      }
 
       const updated = prev.map(c => {
         if (c.id !== newMsg.conversation_id) return c;
@@ -294,7 +371,7 @@ export default function ChatPage() {
             videoId: newMsg.video_id,
             clipStart: newMsg.clip_start,
             clipEnd: newMsg.clip_end,
-            createdAt: new Date().toISOString(),
+            createdAt: newMsg.created_at || new Date().toISOString(),
             userId: newMsg.user_id,
           },
         };
@@ -309,9 +386,7 @@ export default function ChatPage() {
     if (isChatVisibleNow(newMsg.conversation_id) && newMsg.user_id !== user.id) {
       markConversationRead(newMsg.conversation_id);
     }
-  }, [user, isChatVisibleNow, markConversationRead]);
-
-  const fetchConversationsRef = useRef<(() => void) | null>(null);
+  }, [user, isChatVisibleNow, markConversationRead, playBeep]);
 
   const fetchConversations = useCallback(async () => {
     if (!user) return;
@@ -319,7 +394,7 @@ export default function ChatPage() {
     const [{ data, error }, { data: summaries }] = await Promise.all([
       supabase
         .from('conversations')
-        .select(`id, name, is_group, invite_code, created_at, conversation_participants (user_id, profiles (id, username, avatar_url))`)
+        .select(`id, name, is_group, invite_code, created_at, conversation_participants (user_id, last_read_at, profiles (id, username, avatar_url, show_online, send_read_receipts))`)
         .order('created_at', { ascending: false }),
       supabase.rpc('get_conversation_summaries'),
     ]);
@@ -344,7 +419,9 @@ export default function ChatPage() {
           is_group: c.is_group,
           invite_code: c.invite_code,
           created_at: c.created_at,
-          participants: c.conversation_participants.map((p: any) => p.profiles).filter(Boolean),
+          participants: c.conversation_participants
+            .map((p: any) => (p.profiles ? { ...p.profiles, last_read_at: p.last_read_at } : null))
+            .filter(Boolean),
           lastReadAt: sum?.last_read_at ?? null,
           unreadCount: Number(sum?.unread_count ?? 0),
           lastMessage: hasLast
@@ -360,7 +437,6 @@ export default function ChatPage() {
         };
       });
 
-      // Sort by most recent activity (last message time, fallback conversation created_at)
       formattedConvs.sort((a, b) => {
         const ta = a.lastMessage?.createdAt
           ? new Date(a.lastMessage.createdAt).getTime()
@@ -433,8 +509,14 @@ export default function ChatPage() {
       setUser(session.user);
       setIsLoading(false);
 
-      supabase.from('profiles').select('id, username, avatar_url').eq('id', session.user.id).single().then(({ data }) => {
-        if (data) setMyProfile(data);
+      supabase.from('profiles').select('*').eq('id', session.user.id).single().then(({ data }) => {
+        if (data) {
+          setMyProfile(data);
+          if (data.theme) {
+            setTheme(data.theme);
+            try { window.localStorage.setItem('beam:theme', data.theme); } catch { /* ignore */ }
+          }
+        }
       });
 
       supabase.from('library_sections').select('*').order('name').then(({ data }) => {
@@ -463,6 +545,7 @@ export default function ChatPage() {
     }
   }, [messages.length, activeConv?.id, user, conversations, markConversationRead]);
 
+  // Presence (respects show_online)
   useEffect(() => {
     if (!user || !myProfile) return;
     const channel = supabase.channel('global_presence', { config: { presence: { key: user.id } } });
@@ -480,11 +563,15 @@ export default function ChatPage() {
       })
       .subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
-          await channel.track({ user_id: user.id, username: myProfile.username || 'Anonymous' });
+          if (myProfile.show_online !== false) {
+            await channel.track({ user_id: user.id, username: myProfile.username || 'Anonymous' });
+          } else {
+            await channel.untrack();
+          }
         }
       });
     return () => { supabase.removeChannel(channel); };
-  }, [user, myProfile]);
+  }, [user, myProfile?.username, myProfile?.show_online]);
 
   // Realtime profile updates
   useEffect(() => {
@@ -504,7 +591,13 @@ export default function ChatPage() {
           ...conv,
           participants: conv.participants.map((p) =>
             p.id === updated.id
-              ? { ...p, username: updated.username ?? p.username, avatar_url: updated.avatar_url ?? p.avatar_url }
+              ? {
+                  ...p,
+                  username: updated.username ?? p.username,
+                  avatar_url: updated.avatar_url ?? p.avatar_url,
+                  show_online: updated.show_online ?? p.show_online,
+                  send_read_receipts: updated.send_read_receipts ?? p.send_read_receipts,
+                }
               : p
           ),
         });
@@ -535,7 +628,30 @@ export default function ChatPage() {
     return () => { supabase.removeChannel(channel); };
   }, [user]);
 
-  // Global messages subscription — updates sidebar unread counts & last message for ANY conversation
+  // Realtime: conversation_participants updates for read receipts
+  useEffect(() => {
+    if (!user) return;
+
+    const channel = supabase
+      .channel('conversation_participants-realtime')
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'conversation_participants' }, (payload) => {
+        const updated = payload.new as any;
+        if (!updated?.conversation_id || !updated?.user_id) return;
+        const apply = (conv: Conversation): Conversation => ({
+          ...conv,
+          participants: conv.participants.map(p =>
+            p.id === updated.user_id ? { ...p, last_read_at: updated.last_read_at } : p
+          ),
+        });
+        setConversations(prev => prev.map(c => c.id === updated.conversation_id ? apply(c) : c));
+        setActiveConv(prev => (prev && prev.id === updated.conversation_id ? apply(prev) : prev));
+      })
+      .subscribe();
+
+    return () => { supabase.removeChannel(channel); };
+  }, [user]);
+
+  // Global messages subscription
   useEffect(() => {
     if (!user) return;
 
@@ -551,7 +667,7 @@ export default function ChatPage() {
     return () => { supabase.removeChannel(channel); };
   }, [user, bumpConversationWithMessage]);
 
-  // Active conversation messages fetch + subscription
+  // Active conversation messages
   useEffect(() => {
     if (!activeConv || !user) return;
     const convId = activeConv.id;
@@ -613,7 +729,7 @@ export default function ChatPage() {
   const openNewChatModal = async () => {
     setNewChatModalOpen(true);
     if (!user) return;
-    const { data } = await supabase.from('profiles').select('id, username, avatar_url').neq('id', user.id);
+    const { data } = await supabase.from('profiles').select('id, username, avatar_url, show_online, send_read_receipts').neq('id', user.id);
     if (data) setAllUsers(data);
   };
 
@@ -653,7 +769,7 @@ export default function ChatPage() {
 
       const { data: newConv } = await supabase
         .from('conversations')
-        .select('*, conversation_participants(profiles(id, username, avatar_url))')
+        .select('*, conversation_participants(last_read_at, profiles(id, username, avatar_url, show_online, send_read_receipts))')
         .eq('id', data)
         .single();
 
@@ -663,7 +779,9 @@ export default function ChatPage() {
           name: newConv.name,
           is_group: newConv.is_group,
           invite_code: newConv.invite_code,
-          participants: newConv.conversation_participants.map((p: any) => p.profiles).filter(Boolean),
+          participants: newConv.conversation_participants
+            .map((p: any) => (p.profiles ? { ...p.profiles, last_read_at: p.last_read_at } : null))
+            .filter(Boolean),
           unreadCount: 0,
           lastMessage: null,
         });
@@ -712,9 +830,11 @@ export default function ChatPage() {
     setPreviewCurrentTime(0);
     setPreviewDuration(0);
 
+    const nowIso = new Date().toISOString();
     const tempId = `temp-${Date.now()}`;
     const tempMsg: Message = {
       id: tempId,
+      created_at: nowIso,
       content: content || null,
       video_id: videoId,
       clip_start: startSec,
@@ -906,9 +1026,11 @@ export default function ChatPage() {
     const convId = activeConv.id;
     setClipModalOpen(false);
 
+    const nowIso = new Date().toISOString();
     const tempId = `temp-clip-${Date.now()}`;
     const tempMsg: Message = {
       id: tempId,
+      created_at: nowIso,
       content,
       video_id: clipVideoId,
       clip_start: ps,
@@ -988,6 +1110,51 @@ export default function ChatPage() {
     showToast(ok ? 'Invite link copied!' : 'Could not copy — long-press to copy manually');
   };
 
+  const updateProfileField = async (field: string, value: any) => {
+    if (!user) return;
+    setMyProfile((prev: any) => ({ ...(prev || {}), [field]: value }));
+    if (field === 'theme') {
+      setTheme(value);
+      try { window.localStorage.setItem('beam:theme', value); } catch { /* ignore */ }
+    }
+    const { error } = await supabase.from('profiles').update({ [field]: value }).eq('id', user.id);
+    if (error) {
+      showToast(`Failed to save setting: ${error.message}`);
+    }
+  };
+
+  const toggleSound = () => {
+    setSoundEnabled(prev => {
+      const next = !prev;
+      try { window.localStorage.setItem('beam:sound', next ? '1' : '0'); } catch { /* ignore */ }
+      soundEnabledRef.current = next;
+      return next;
+    });
+  };
+
+  const getReadStatus = (msg: Message) => {
+    if (!user || msg.user_id !== user.id) return null;
+    if (typeof msg.id === 'string' && msg.id.startsWith('temp-')) {
+      return { text: 'Sending…', seen: false, pending: true };
+    }
+    const others = (activeConv?.participants || []).filter(p => p && p.id !== user.id);
+    if (others.length === 0) return { text: 'Sent', seen: false, pending: false };
+    const msgTime = msg.created_at ? new Date(msg.created_at).getTime() : Date.now();
+    const readers = others.filter(p => {
+      if (p.send_read_receipts === false) return false;
+      if (!p.last_read_at) return false;
+      return new Date(p.last_read_at).getTime() >= msgTime;
+    });
+    if (activeConv?.is_group) {
+      return readers.length > 0
+        ? { text: `Seen by ${readers.length}`, seen: true, pending: false }
+        : { text: 'Sent', seen: false, pending: false };
+    }
+    return readers.length > 0
+      ? { text: 'Seen', seen: true, pending: false }
+      : { text: 'Sent', seen: false, pending: false };
+  };
+
   if (isLoading) return <div className={styles.loadingScreen}>Loading Beam...</div>;
 
   const activeOther = activeConv?.participants.filter(Boolean).find(p => p.id !== user.id);
@@ -1019,7 +1186,7 @@ export default function ChatPage() {
   };
 
   return (
-    <div className={styles.layout}>
+    <div className={styles.layout} data-theme={theme}>
 
       <aside className={`${styles.sidebar} ${isSidebarCollapsed ? styles.sidebarCollapsed : ''} ${isMobileChatOpen ? styles.mobileHidden : ''}`}>
         <div className={styles.sidebarTop}>
@@ -1110,8 +1277,9 @@ export default function ChatPage() {
         </div>
 
         <div className={styles.navLinks}>
-          <button type="button" onClick={() => router.push('/library')} className={styles.navBtn}>📚 My Library</button>
-          <button type="button" onClick={() => supabase.auth.signOut()} className={`${styles.navBtn} ${styles.navBtnLogout}`}>🚪 Log Out</button>
+          <button type="button" onClick={() => setSettingsOpen(true)} className={styles.navBtn}>⚙️ Settings</button>
+          <button type="button" onClick={() => router.push('/library')} className={styles.navBtn}>📚 Library</button>
+          <button type="button" onClick={() => supabase.auth.signOut()} className={`${styles.navBtn} ${styles.navBtnLogout} ${styles.navBtnFull}`}>🚪 Log Out</button>
         </div>
       </aside>
 
@@ -1152,6 +1320,7 @@ export default function ChatPage() {
             const isMe = msg.user_id === user?.id;
             const isClip = msg.clip_start !== null && msg.clip_end !== null;
             const sender = activeConv?.participants.find(p => p.id === msg.user_id);
+            const readStatus = getReadStatus(msg);
             return (
               <div
                 key={msg.id}
@@ -1211,6 +1380,13 @@ export default function ChatPage() {
                     </div>
                   )}
                 </div>
+                {isMe && readStatus && (
+                  <div className={styles.messageMeta}>
+                    <span className={`${styles.seenText} ${readStatus.seen ? styles.seenTextSeen : ''}`}>
+                      {readStatus.text}
+                    </span>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -1323,6 +1499,109 @@ export default function ChatPage() {
           </div>
         )}
       </main>
+
+      {/* SETTINGS MODAL */}
+      {settingsOpen && (
+        <div className={styles.modalOverlay} onClick={() => setSettingsOpen(false)}>
+          <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.settingsHeader}>
+              <h2 className={styles.modalTitle}>⚙️ Settings</h2>
+              <button type="button" className={styles.settingsCloseBtn} onClick={() => setSettingsOpen(false)} aria-label="Close settings">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className={styles.settingsProfileCard}>
+              <img src={myProfile?.avatar_url || `https://api.dicebear.com/7.x/bottts/svg?seed=${user?.id}`} className={styles.settingsAvatar} alt="" />
+              <div className={styles.settingsProfileInfo}>
+                <h3>{myProfile?.username || 'User'}</h3>
+                <p>{myProfile?.bio || 'Beam member'}</p>
+              </div>
+              <button type="button" className={styles.settingsEditBtn} onClick={() => { setSettingsOpen(false); router.push('/profile'); }}>
+                Edit
+              </button>
+            </div>
+
+            <div className={styles.settingsSection}>
+              <div className={styles.settingsTitle}>Privacy</div>
+
+              <div className={styles.settingsRow}>
+                <div className={styles.settingsRowText}>
+                  <span>Show online status</span>
+                  <small>Others can see when you're online</small>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={myProfile?.show_online !== false}
+                  className={`${styles.switch} ${myProfile?.show_online !== false ? styles.switchOn : ''}`}
+                  onClick={() => updateProfileField('show_online', !(myProfile?.show_online !== false))}
+                >
+                  <span className={styles.switchThumb} />
+                </button>
+              </div>
+
+              <div className={styles.settingsRow}>
+                <div className={styles.settingsRowText}>
+                  <span>Send read receipts</span>
+                  <small>Others see "Seen" when you open their messages</small>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={myProfile?.send_read_receipts !== false}
+                  className={`${styles.switch} ${myProfile?.send_read_receipts !== false ? styles.switchOn : ''}`}
+                  onClick={() => updateProfileField('send_read_receipts', !(myProfile?.send_read_receipts !== false))}
+                >
+                  <span className={styles.switchThumb} />
+                </button>
+              </div>
+            </div>
+
+            <div className={styles.settingsSection}>
+              <div className={styles.settingsTitle}>Chat theme</div>
+              <div className={styles.themeGrid}>
+                {THEMES.map(t => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`${styles.themeOption} ${theme === t.id ? styles.themeOptionActive : ''}`}
+                    onClick={() => updateProfileField('theme', t.id)}
+                  >
+                    <span className={styles.themeSwatch} style={{ background: t.bg }} />
+                    <span>{t.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className={styles.settingsSection}>
+              <div className={styles.settingsTitle}>Notifications</div>
+              <div className={styles.settingsRow}>
+                <div className={styles.settingsRowText}>
+                  <span>Message sound</span>
+                  <small>Play a soft beep for new messages in other chats</small>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={soundEnabled}
+                  className={`${styles.switch} ${soundEnabled ? styles.switchOn : ''}`}
+                  onClick={toggleSound}
+                >
+                  <span className={styles.switchThumb} />
+                </button>
+              </div>
+            </div>
+
+            <div className={styles.settingsFooter}>
+              <button type="button" onClick={() => supabase.auth.signOut()} className={`${styles.navBtn} ${styles.navBtnLogout}`}>
+                🚪 Log Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {newChatModalOpen && (
         <div className={styles.modalOverlay}>
