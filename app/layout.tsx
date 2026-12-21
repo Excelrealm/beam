@@ -49,9 +49,7 @@ export default function RootLayout({
         <PwaRegister />
         <MiniPlayerProvider>
           <Suspense
-            fallback={
-              <div style={{ minHeight: "100dvh", background: "#09090b" }} />
-            }
+            fallback={<div style={{ minHeight: "100dvh", background: "#09090b" }} />}
           >
             {children}
           </Suspense>

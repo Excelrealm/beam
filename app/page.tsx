@@ -10,6 +10,7 @@ import { useRouter } from 'next/navigation';
 import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import styles from './page.module.css';
 import { useVideoMeta, getYouTubeThumbnail } from '@/lib/video-meta';
+import InstallPrompt from '@/components/install-prompt';
 
 const supabase = createClient();
 const MENU_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🙏', '🫡', '🤐', '👌🏻', '😁', '💔', '👀', '✅', '🤞🏼', '🤝', '🙌🏼', '😍', '🕊', '🥳', '😱', '😎', '💪'];
@@ -2836,6 +2837,7 @@ export default function ChatPage() {
           {toast}
         </div>
       )}
+      <InstallPrompt />
     </div>
   );
 }
