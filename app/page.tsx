@@ -11,6 +11,7 @@ import { useRouter } from 'next/navigation';
 import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import styles from './page.module.css';
 import { useVideoMeta, getYouTubeThumbnail } from '@/lib/video-meta';
+import SharePicker from '@/components/share-picker';  
 
 const supabase = createClient();
 const MENU_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🙏'];
@@ -380,6 +381,8 @@ export default function ChatPage() {
   const previewMeta = useVideoMeta(previewVideoId);
   const clipMeta = useVideoMeta(clipVideoId);
   const snapshotMeta = useVideoMeta(snapshotTarget?.videoId || null);
+  const [pendingShareUrl, setPendingShareUrl] = useState<string | null>(null);
+  const [sharePickerUsers, setSharePickerUsers] = useState<Profile[]>([]);
 
   const composeStartSec =
     composeStart.trim() === ''
@@ -433,17 +436,30 @@ export default function ChatPage() {
   }, [conversations]);
 
   // Prefill composer if coming from PWA Share Target (?share=...)
+  // Handle PWA Share Target payload — open a picker instead of pre-filling silently
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
       const params = new URLSearchParams(window.location.search);
       const shared = params.get('share');
       if (shared) {
-        setVideoUrl(decodeURIComponent(shared));
-        window.history.replaceState({}, '', window.location.pathname);
+        setPendingShareUrl(decodeURIComponent(shared));
+        // URL is not cleaned here — we need it in getUser() for the
+        // "not logged in" redirect. Cleaned later in the picker handlers.
       }
     } catch {}
   }, []);
+
+  useEffect(() => {
+  if (!pendingShareUrl || !user) return;
+  supabase
+    .from('profiles')
+    .select('id, username, avatar_url')
+    .neq('id', user.id)
+    .then(({ data }) => {
+      if (data) setSharePickerUsers(data);
+    });
+}, [pendingShareUrl, user]);
 
   const isChatVisibleNow = useCallback((convId: number) => {
     if (
@@ -1021,6 +1037,108 @@ export default function ChatPage() {
       .neq('id', user.id);
     if (data) setAllUsers(data);
   };
+
+  const cleanShareUrl = () => {
+  try {
+    window.history.replaceState({}, '', window.location.pathname);
+  } catch {}
+};
+
+const handleSharePickConv = async (convId: number) => {
+  if (!pendingShareUrl) return;
+  const conv = conversations.find((c) => c.id === convId);
+  if (!conv) return;
+  setActiveConv(conv);
+  setVideoUrl(pendingShareUrl);
+  setPendingShareUrl(null);
+  cleanShareUrl();
+  if (typeof window !== 'undefined' && window.innerWidth <= 960) {
+    setIsMobileChatOpen(true);
+  }
+};
+
+const handleSharePickUser = async (userId: string) => {
+  if (!pendingShareUrl || !user) return;
+
+  // Reuse existing DM if any
+  const existing = conversations.find(
+    (c) => !c.is_group && c.participants.some((p) => p.id === userId)
+  );
+  if (existing) {
+    await handleSharePickConv(existing.id);
+    return;
+  }
+
+  const { data, error } = await supabase.rpc('create_conversation', {
+    participant_ids: [userId],
+    group_name: null,
+  });
+  if (error) {
+    alert('Could not create chat: ' + error.message);
+    return;
+  }
+  if (data) {
+    await fetchConversations();
+    const { data: newConv } = await supabase
+      .from('conversations')
+      .select(
+        '*, conversation_participants(last_read_at, profiles(id, username, avatar_url, show_online, send_read_receipts))'
+      )
+      .eq('id', data)
+      .single();
+    if (newConv) {
+      const conv: Conversation = {
+        id: newConv.id,
+        name: newConv.name,
+        is_group: newConv.is_group,
+        invite_code: newConv.invite_code,
+        participants: newConv.conversation_participants
+          .map((p: any) =>
+            p.profiles ? { ...p.profiles, last_read_at: p.last_read_at } : null
+          )
+          .filter(Boolean),
+        unreadCount: 0,
+        lastMessage: null,
+      };
+      setActiveConv(conv);
+      setVideoUrl(pendingShareUrl);
+      setPendingShareUrl(null);
+      cleanShareUrl();
+      if (typeof window !== 'undefined' && window.innerWidth <= 960) {
+        setIsMobileChatOpen(true);
+      }
+    }
+  }
+};
+
+const handleShareSaveToLibrary = async () => {
+  if (!pendingShareUrl || !user) return;
+  const videoId = getYouTubeId(pendingShareUrl);
+  if (!videoId) {
+    alert('That link is not a valid YouTube video.');
+    return;
+  }
+  const { error } = await supabase.from('saved_clips').insert({
+    user_id: user.id,
+    video_id: videoId,
+    clip_start: null,
+    clip_end: null,
+    content: null,
+    section_id: null,
+  });
+  if (error) {
+    alert('Could not save: ' + error.message);
+    return;
+  }
+  showToast('Saved to Library');
+  setPendingShareUrl(null);
+  cleanShareUrl();
+};
+
+const handleShareCancel = () => {
+  setPendingShareUrl(null);
+  cleanShareUrl();
+};
 
   const handleCreateChat = async () => {
     if (selectedUsers.length === 0) return;
@@ -2921,6 +3039,18 @@ export default function ChatPage() {
       )}
 
       <InstallPrompt />
+    {pendingShareUrl && user && (
+      <SharePicker
+        currentUserId={user.id}
+        conversations={conversations}
+        allUsers={sharePickerUsers}
+        sharedUrl={pendingShareUrl}
+        onPickConv={handleSharePickConv}
+        onPickUser={handleSharePickUser}
+        onSaveToLibrary={handleShareSaveToLibrary}
+        onCancel={handleShareCancel}
+      />
+    )}
     </div>
   );
 }
