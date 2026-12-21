@@ -1485,3 +1485,65 @@
   color: #71717a;
   font-variant-numeric: tabular-nums;
 }
+
+/* Clickable date divider (opens calendar) */
+.dateDividerBtn {
+  display: flex;
+  justify-content: center;
+  margin: 10px 0 4px;
+  position: sticky;
+  top: 6px;
+  z-index: 3;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  width: 100%;
+  font-family: inherit;
+}
+
+.dateDividerBtn > span {
+  background: rgba(24, 24, 27, 0.9);
+  border: 1px solid var(--border, #27272a);
+  color: #a1a1aa;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.dateDividerBtn > span::after {
+  content: ' ▾';
+  opacity: 0.55;
+  font-size: 0.75em;
+}
+
+.dateDividerBtn:hover > span {
+  color: #f4f4f5;
+  border-color: #3f3f46;
+}
+
+/* Ensure messageMetaRow exists for video + text */
+.messageMetaRow {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  padding-right: 4px;
+}
+
+.messageRowOther .messageMetaRow {
+  justify-content: flex-start;
+  padding-left: 4px;
+  padding-right: 0;
+}
+
+.messageTime {
+  font-size: 0.66rem;
+  color: #71717a;
+  font-variant-numeric: tabular-nums;
+}

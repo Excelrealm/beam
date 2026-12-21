@@ -1,20 +1,27 @@
 'use client';
 
-import { Fragment, useState, useEffect, useRef, useCallback } from 'react';
+import { Fragment, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import YouTubePlayer from '@/components/YouTubePlayer';
 import ClipRangeSlider from '@/components/ClipRangeSlider';
 import VideoMessage from '@/components/VideoMessage';
 import InstallPrompt from '@/components/install-prompt';
+import DateCalendar from '@/components/date-calendar';
+import SharePicker from '@/components/share-picker';
 import { useMiniPlayer } from '@/components/mini-player';
 import { useRouter } from 'next/navigation';
 import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import styles from './page.module.css';
 import { useVideoMeta, getYouTubeThumbnail } from '@/lib/video-meta';
-import SharePicker from '@/components/share-picker';  
+import { getYouTubeId } from '@/lib/youtube';
 
 const supabase = createClient();
-const MENU_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🙏'];
+const MENU_REACTIONS = [
+  '👍', '❤️', '😂', '😮', '😢', '🔥', '🙏', '👏', '🎉', '😍',
+  '🤔', '😎', '🥰', '😭', '🤯', '😡', '🤮', '🤝', '💯', '👀',
+  '🤲', '🤞', '👊🏻', '🤜', '👋', '🙏', '👀', '💪', '👂',
+  '✍️', '🙌🏻', '👏', '🤝', '🙋‍♀️', '🙋‍♂️', '🥳', '😤', '😴', '🤑'
+];
 
 interface Message {
   id: number | string;
@@ -140,6 +147,13 @@ function formatDateDivider(iso?: string | null) {
   });
 }
 
+function dateKeyOf(iso?: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return null;
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
 function parseTime(timeStr: string) {
   const trimmed = timeStr.trim();
   if (!trimmed) return NaN;
@@ -149,13 +163,6 @@ function parseTime(timeStr: string) {
   if (parts.length === 2) return parts[0] * 60 + parts[1];
   if (parts.length === 1) return parts[0];
   return NaN;
-}
-
-function getYouTubeId(url: string): string | null {
-  const regExp =
-    /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
-  const match = url.match(regExp);
-  return match && match[1] ? match[1] : null;
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -377,12 +384,20 @@ export default function ChatPage() {
   const [snapshotNote, setSnapshotNote] = useState('');
   const [snapshotSaving, setSnapshotSaving] = useState(false);
 
+  // Share target
+  const [pendingShareUrl, setPendingShareUrl] = useState<string | null>(null);
+  const [sharePickerUsers, setSharePickerUsers] = useState<Profile[]>([]);
+
+  // Date calendar
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [calendarInitialDate, setCalendarInitialDate] = useState<Date>(() => new Date());
+  const dateDividerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const sendButtonRef = useRef<HTMLButtonElement>(null);
+
   const previewVideoId = getYouTubeId(videoUrl.trim());
   const previewMeta = useVideoMeta(previewVideoId);
   const clipMeta = useVideoMeta(clipVideoId);
   const snapshotMeta = useVideoMeta(snapshotTarget?.videoId || null);
-  const [pendingShareUrl, setPendingShareUrl] = useState<string | null>(null);
-  const [sharePickerUsers, setSharePickerUsers] = useState<Profile[]>([]);
 
   const composeStartSec =
     composeStart.trim() === ''
@@ -403,6 +418,16 @@ export default function ChatPage() {
   const clipEndSec = Number.isFinite(parseTime(clipEnd))
     ? parseTime(clipEnd)
     : null;
+
+  // Set of date keys that have messages (for calendar highlighting)
+  const messageDateKeys = useMemo(() => {
+    const set = new Set<string>();
+    messages.forEach((m) => {
+      const k = dateKeyOf(m.created_at);
+      if (k) set.add(k);
+    });
+    return set;
+  }, [messages]);
 
   useEffect(() => {
     setPreviewCurrentTime(0);
@@ -435,8 +460,16 @@ export default function ChatPage() {
     }
   }, [conversations]);
 
-  // Prefill composer if coming from PWA Share Target (?share=...)
-  // Handle PWA Share Target payload — open a picker instead of pre-filling silently
+  useEffect(() => {
+    if (!calendarOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCalendarOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [calendarOpen]);
+
+  // PWA Share Target
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
@@ -444,22 +477,155 @@ export default function ChatPage() {
       const shared = params.get('share');
       if (shared) {
         setPendingShareUrl(decodeURIComponent(shared));
-        // URL is not cleaned here — we need it in getUser() for the
-        // "not logged in" redirect. Cleaned later in the picker handlers.
       }
     } catch {}
   }, []);
 
   useEffect(() => {
-  if (!pendingShareUrl || !user) return;
-  supabase
-    .from('profiles')
-    .select('id, username, avatar_url')
-    .neq('id', user.id)
-    .then(({ data }) => {
-      if (data) setSharePickerUsers(data);
+    if (!pendingShareUrl || !user) return;
+    supabase
+      .from('profiles')
+      .select('id, username, avatar_url')
+      .neq('id', user.id)
+      .then(({ data }) => {
+        if (data) setSharePickerUsers(data);
+      });
+  }, [pendingShareUrl, user]);
+
+  const cleanShareUrl = () => {
+    try {
+      window.history.replaceState({}, '', window.location.pathname);
+    } catch {}
+  };
+
+  const scrollToSendButton = () => {
+    setTimeout(() => {
+      try {
+        sendButtonRef.current?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+        });
+      } catch {}
+    }, 400);
+  };
+
+  const handleSharePickConv = async (convId: number) => {
+    if (!pendingShareUrl) return;
+    const conv = conversations.find((c) => c.id === convId);
+    if (!conv) return;
+    setActiveConv(conv);
+    setVideoUrl(pendingShareUrl);
+    setPendingShareUrl(null);
+    cleanShareUrl();
+    if (typeof window !== 'undefined' && window.innerWidth <= 960) {
+      setIsMobileChatOpen(true);
+    }
+    scrollToSendButton();
+  };
+
+  const handleSharePickUser = async (userId: string) => {
+    if (!pendingShareUrl || !user) return;
+
+    const existing = conversations.find(
+      (c) => !c.is_group && c.participants.some((p) => p.id === userId)
+    );
+    if (existing) {
+      await handleSharePickConv(existing.id);
+      return;
+    }
+
+    const { data, error } = await supabase.rpc('create_conversation', {
+      participant_ids: [userId],
+      group_name: null,
     });
-}, [pendingShareUrl, user]);
+    if (error) {
+      alert('Could not create chat: ' + error.message);
+      return;
+    }
+    if (data) {
+      await fetchConversations();
+      const { data: newConv } = await supabase
+        .from('conversations')
+        .select(
+          '*, conversation_participants(last_read_at, profiles(id, username, avatar_url, show_online, send_read_receipts))'
+        )
+        .eq('id', data)
+        .single();
+      if (newConv) {
+        const conv: Conversation = {
+          id: newConv.id,
+          name: newConv.name,
+          is_group: newConv.is_group,
+          invite_code: newConv.invite_code,
+          participants: newConv.conversation_participants
+            .map((p: any) =>
+              p.profiles ? { ...p.profiles, last_read_at: p.last_read_at } : null
+            )
+            .filter(Boolean),
+          unreadCount: 0,
+          lastMessage: null,
+        };
+        setActiveConv(conv);
+        setVideoUrl(pendingShareUrl);
+        setPendingShareUrl(null);
+        cleanShareUrl();
+        if (typeof window !== 'undefined' && window.innerWidth <= 960) {
+          setIsMobileChatOpen(true);
+        }
+        scrollToSendButton();
+      }
+    }
+  };
+
+  const handleShareSaveToLibrary = async () => {
+    if (!pendingShareUrl || !user) return;
+    const videoId = getYouTubeId(pendingShareUrl);
+    if (!videoId) {
+      alert('That link is not a valid YouTube video.');
+      return;
+    }
+    const { error } = await supabase.from('saved_clips').insert({
+      user_id: user.id,
+      video_id: videoId,
+      clip_start: null,
+      clip_end: null,
+      content: null,
+      section_id: null,
+    });
+    if (error) {
+      alert('Could not save: ' + error.message);
+      return;
+    }
+    showToast('Saved to Library');
+    setPendingShareUrl(null);
+    cleanShareUrl();
+  };
+
+  const handleShareCancel = () => {
+    setPendingShareUrl(null);
+    cleanShareUrl();
+  };
+
+  const openCalendarFromDate = (iso?: string | null) => {
+    if (!iso) return;
+    const d = new Date(iso);
+    if (!Number.isFinite(d.getTime())) return;
+    setCalendarInitialDate(d);
+    setCalendarOpen(true);
+  };
+
+  const jumpToDate = (date: Date) => {
+    const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+    setCalendarOpen(false);
+    setTimeout(() => {
+      const el = dateDividerRefs.current[key];
+      if (el) {
+        try {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } catch {}
+      }
+    }, 80);
+  };
 
   const isChatVisibleNow = useCallback((convId: number) => {
     if (
@@ -681,7 +847,6 @@ export default function ChatPage() {
         data: { session },
       } = await supabase.auth.getSession();
       if (!session) {
-        // Preserve ?share= through login
         let next = '/';
         try {
           const search =
@@ -832,6 +997,17 @@ export default function ChatPage() {
             )
           );
           setAllUsers((prev) =>
+            prev.map((u) =>
+              u.id === updated.id
+                ? {
+                    ...u,
+                    username: updated.username ?? u.username,
+                    avatar_url: updated.avatar_url ?? u.avatar_url,
+                  }
+                : u
+            )
+          );
+          setSharePickerUsers((prev) =>
             prev.map((u) =>
               u.id === updated.id
                 ? {
@@ -1037,108 +1213,6 @@ export default function ChatPage() {
       .neq('id', user.id);
     if (data) setAllUsers(data);
   };
-
-  const cleanShareUrl = () => {
-  try {
-    window.history.replaceState({}, '', window.location.pathname);
-  } catch {}
-};
-
-const handleSharePickConv = async (convId: number) => {
-  if (!pendingShareUrl) return;
-  const conv = conversations.find((c) => c.id === convId);
-  if (!conv) return;
-  setActiveConv(conv);
-  setVideoUrl(pendingShareUrl);
-  setPendingShareUrl(null);
-  cleanShareUrl();
-  if (typeof window !== 'undefined' && window.innerWidth <= 960) {
-    setIsMobileChatOpen(true);
-  }
-};
-
-const handleSharePickUser = async (userId: string) => {
-  if (!pendingShareUrl || !user) return;
-
-  // Reuse existing DM if any
-  const existing = conversations.find(
-    (c) => !c.is_group && c.participants.some((p) => p.id === userId)
-  );
-  if (existing) {
-    await handleSharePickConv(existing.id);
-    return;
-  }
-
-  const { data, error } = await supabase.rpc('create_conversation', {
-    participant_ids: [userId],
-    group_name: null,
-  });
-  if (error) {
-    alert('Could not create chat: ' + error.message);
-    return;
-  }
-  if (data) {
-    await fetchConversations();
-    const { data: newConv } = await supabase
-      .from('conversations')
-      .select(
-        '*, conversation_participants(last_read_at, profiles(id, username, avatar_url, show_online, send_read_receipts))'
-      )
-      .eq('id', data)
-      .single();
-    if (newConv) {
-      const conv: Conversation = {
-        id: newConv.id,
-        name: newConv.name,
-        is_group: newConv.is_group,
-        invite_code: newConv.invite_code,
-        participants: newConv.conversation_participants
-          .map((p: any) =>
-            p.profiles ? { ...p.profiles, last_read_at: p.last_read_at } : null
-          )
-          .filter(Boolean),
-        unreadCount: 0,
-        lastMessage: null,
-      };
-      setActiveConv(conv);
-      setVideoUrl(pendingShareUrl);
-      setPendingShareUrl(null);
-      cleanShareUrl();
-      if (typeof window !== 'undefined' && window.innerWidth <= 960) {
-        setIsMobileChatOpen(true);
-      }
-    }
-  }
-};
-
-const handleShareSaveToLibrary = async () => {
-  if (!pendingShareUrl || !user) return;
-  const videoId = getYouTubeId(pendingShareUrl);
-  if (!videoId) {
-    alert('That link is not a valid YouTube video.');
-    return;
-  }
-  const { error } = await supabase.from('saved_clips').insert({
-    user_id: user.id,
-    video_id: videoId,
-    clip_start: null,
-    clip_end: null,
-    content: null,
-    section_id: null,
-  });
-  if (error) {
-    alert('Could not save: ' + error.message);
-    return;
-  }
-  showToast('Saved to Library');
-  setPendingShareUrl(null);
-  cleanShareUrl();
-};
-
-const handleShareCancel = () => {
-  setPendingShareUrl(null);
-  cleanShareUrl();
-};
 
   const handleCreateChat = async () => {
     if (selectedUsers.length === 0) return;
@@ -2090,15 +2164,25 @@ const handleShareCancel = () => {
                 new Date(msg.created_at).toDateString() !==
                   new Date(prevMsg.created_at).toDateString());
             const msgTime = formatMsgTime(msg.created_at);
+            const dateKey = dateKeyOf(msg.created_at);
+
+            const DateDivider = showDateDivider ? (
+              <button
+                type="button"
+                ref={(el) => {
+                  if (dateKey) dateDividerRefs.current[dateKey] = el;
+                }}
+                className={styles.dateDividerBtn}
+                onClick={() => openCalendarFromDate(msg.created_at)}
+              >
+                <span>{formatDateDivider(msg.created_at)}</span>
+              </button>
+            ) : null;
 
             if (msg.deleted_for_everyone) {
               return (
                 <Fragment key={msg.id}>
-                  {showDateDivider && (
-                    <div className={styles.dateDivider}>
-                      <span>{formatDateDivider(msg.created_at)}</span>
-                    </div>
-                  )}
+                  {DateDivider}
                   <div
                     className={`${styles.messageRow} ${isMe ? styles.messageRowMe : styles.messageRowOther}`}
                   >
@@ -2120,11 +2204,7 @@ const handleShareCancel = () => {
             if (msg.video_id) {
               return (
                 <Fragment key={msg.id}>
-                  {showDateDivider && (
-                    <div className={styles.dateDivider}>
-                      <span>{formatDateDivider(msg.created_at)}</span>
-                    </div>
-                  )}
+                  {DateDivider}
                   <div
                     className={`${styles.messageRow} ${isMe ? styles.messageRowMe : styles.messageRowOther}`}
                   >
@@ -2150,15 +2230,18 @@ const handleShareCancel = () => {
                       onOpenMenu={(x, y, m) => openContextMenu(x, y, m)}
                       onToggleReaction={(m, emoji) => toggleReaction(m, emoji)}
                     />
-                    {isMe && readStatus && (
-                      <div className={styles.messageMeta}>
+                    <div className={styles.messageMetaRow}>
+                      {msgTime && (
+                        <span className={styles.messageTime}>{msgTime}</span>
+                      )}
+                      {isMe && readStatus && (
                         <span
                           className={`${styles.seenText} ${readStatus.seen ? styles.seenTextSeen : ''}`}
                         >
                           {readStatus.text}
                         </span>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
                 </Fragment>
               );
@@ -2171,11 +2254,7 @@ const handleShareCancel = () => {
 
             return (
               <Fragment key={msg.id}>
-                {showDateDivider && (
-                  <div className={styles.dateDivider}>
-                    <span>{formatDateDivider(msg.created_at)}</span>
-                  </div>
-                )}
+                {DateDivider}
                 <div
                   className={`${styles.messageRow} ${isMe ? styles.messageRowMe : styles.messageRowOther}`}
                   onContextMenu={(e) => {
@@ -2221,7 +2300,9 @@ const handleShareCancel = () => {
                     </div>
                   )}
                   <div className={styles.messageMetaRow}>
-                    {msgTime && <span className={styles.messageTime}>{msgTime}</span>}
+                    {msgTime && (
+                      <span className={styles.messageTime}>{msgTime}</span>
+                    )}
                     {isMe && readStatus && (
                       <span
                         className={`${styles.seenText} ${readStatus.seen ? styles.seenTextSeen : ''}`}
@@ -2365,7 +2446,11 @@ const handleShareCancel = () => {
                   onChange={(e) => setNewMessage(e.target.value)}
                   className={styles.messageInputField}
                 />
-                <button type="submit" className={styles.sendButton}>
+                <button
+                  type="submit"
+                  ref={sendButtonRef}
+                  className={styles.sendButton}
+                >
                   {isComposingClip ? 'Send Clip' : 'Send'}
                 </button>
               </div>
@@ -2674,7 +2759,6 @@ const handleShareCancel = () => {
           style={{ top: contextMenu.y, left: contextMenu.x }}
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Reactions in menu only for text messages (videos use hover picker) */}
           {!contextMenu.message.deleted_for_everyone &&
             !contextMenu.message.video_id && (
               <div className={styles.menuReactionBar}>
@@ -3032,6 +3116,28 @@ const handleShareCancel = () => {
         </div>
       )}
 
+      {pendingShareUrl && user && (
+        <SharePicker
+          currentUserId={user.id}
+          conversations={conversations}
+          allUsers={sharePickerUsers}
+          sharedUrl={pendingShareUrl}
+          onPickConv={handleSharePickConv}
+          onPickUser={handleSharePickUser}
+          onSaveToLibrary={handleShareSaveToLibrary}
+          onCancel={handleShareCancel}
+        />
+      )}
+
+      {calendarOpen && (
+        <DateCalendar
+          messageDates={messageDateKeys}
+          initialDate={calendarInitialDate}
+          onSelect={jumpToDate}
+          onClose={() => setCalendarOpen(false)}
+        />
+      )}
+
       {toast && (
         <div className={styles.toast} role="status">
           {toast}
@@ -3039,18 +3145,6 @@ const handleShareCancel = () => {
       )}
 
       <InstallPrompt />
-    {pendingShareUrl && user && (
-      <SharePicker
-        currentUserId={user.id}
-        conversations={conversations}
-        allUsers={sharePickerUsers}
-        sharedUrl={pendingShareUrl}
-        onPickConv={handleSharePickConv}
-        onPickUser={handleSharePickUser}
-        onSaveToLibrary={handleShareSaveToLibrary}
-        onCancel={handleShareCancel}
-      />
-    )}
     </div>
   );
 }

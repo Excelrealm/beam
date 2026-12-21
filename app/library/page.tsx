@@ -7,6 +7,7 @@ import ClipRangeSlider from '@/components/ClipRangeSlider';
 import { useRouter } from 'next/navigation';
 import styles from './library.module.css';
 import { useVideoMeta } from '@/lib/video-meta';
+import { getYouTubeId } from '@/lib/youtube';
 
 const supabase = createClient();
 
@@ -63,12 +64,6 @@ function parseTime(timeStr: string) {
   if (parts.length === 2) return parts[0] * 60 + parts[1];
   if (parts.length === 1) return parts[0];
   return NaN;
-}
-
-function getYouTubeId(url: string): string | null {
-  const regExp = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
-  const match = url.match(regExp);
-  return match && match[1] ? match[1] : null;
 }
 
 export default function LibraryPage() {
@@ -317,20 +312,6 @@ export default function LibraryPage() {
     });
     if (error) alert(error.message);
     else alert('Story posted (expires in 12 hours)');
-  };
-
-  const quickSaveSnapshot = async (videoId: string, time: number) => {
-    if (!userId) return;
-    const thumb = `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
-    const { error } = await supabase.from('snapshots').insert({
-      user_id: userId,
-      video_id: videoId,
-      timestamp_seconds: Math.floor(time),
-      thumbnail_url: thumb,
-      note: null,
-    });
-    if (error) alert(error.message);
-    else { alert('Snapshot saved to Snapshots'); fetchData(); }
   };
 
   if (isLoading) {

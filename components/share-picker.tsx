@@ -8,19 +8,13 @@ interface Conversation {
   id: number;
   name: string | null;
   is_group: boolean;
-  participants: {
-    id: string;
-    username: string;
-    avatar_url: string;
-  }[];
+  participants: { id: string; username: string; avatar_url: string }[];
 }
-
 interface Profile {
   id: string;
   username: string;
   avatar_url: string;
 }
-
 interface Props {
   currentUserId: string;
   conversations: Conversation[];
@@ -111,7 +105,8 @@ export default function SharePicker({
   };
 
   const nothingLoaded = conversations.length === 0 && allUsers.length === 0;
-  const nothingMatched = filteredConversations.length === 0 && filteredUsers.length === 0;
+  const nothingMatched =
+    filteredConversations.length === 0 && filteredUsers.length === 0;
 
   return (
     <div className={styles.overlay} onClick={onCancel}>
@@ -211,7 +206,7 @@ export default function SharePicker({
               {nothingLoaded
                 ? 'Loading conversations…'
                 : query
-                  ? `No matches for “${query}”`
+                  ? `No matches for "${query}"`
                   : 'No conversations or people yet. Invite a friend first.'}
             </div>
           )}
