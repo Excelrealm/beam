@@ -2574,7 +2574,30 @@ export default function ChatPage() {
                 </div>
               )}
             </div>
-
+            <div className={styles.settingsSection}>
+              <div className={styles.settingsTitle}>Install</div>
+              <div className={styles.settingsRow}>
+                <div className={styles.settingsRowText}>
+                  <span>Install Beam app</span>
+                  <small>Add Beam to your home screen and open it like an app</small>
+                </div>
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    try {
+                      window.localStorage.removeItem('beam:pwa-snooze');
+                    } catch {}
+                    setTimeout(() => {
+                      window.dispatchEvent(new CustomEvent('beam:show-install-prompt'));
+                    }, 100);
+                  }}
+                >
+                  Install
+                </button>
+              </div>
+            </div>
             <div className={styles.settingsSection}>
               <div className={styles.settingsTitle}>Notifications</div>
               <div className={styles.settingsRow}>
