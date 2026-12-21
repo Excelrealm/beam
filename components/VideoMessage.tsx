@@ -6,11 +6,12 @@ import styles from './VideoMessage.module.css';
 
 const PICKER_EMOJIS = [
   '👍', '❤️', '😂', '😮', '😢', '🔥', '🙏', '👏', '🎉', '😍',
-  '🤔', '😎', '🥰', '😭', '🤯', '😡', '🤮', '🤝', '💯', '🫡', '🤐', '👌🏻', '😁', '💔', '👀', '✅', '🤞🏼', '🤝', '🙌🏼', '🕊', '🥳', '😱', '😎', '💪'
+  '🤔', '😎', '🥰', '😭', '🤯', '😡', '🤮', '🤝', '💯', '👀',
 ];
 
 export interface VideoMsgLike {
   id: number | string;
+  created_at?: string | null;
   content: string | null;
   video_id: string;
   clip_start: number | null;
@@ -37,6 +38,13 @@ function fmt(s: number) {
   return `${m}:${sec.toString().padStart(2, '0')}`;
 }
 
+function fmtMsgTime(iso?: string | null) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
 export default function VideoMessage({
   message,
   isMe,
@@ -56,6 +64,7 @@ export default function VideoMessage({
   const entries = Object.entries(reactions).filter(
     ([, ids]) => Array.isArray(ids) && ids.length > 0
   );
+  const timeLabel = fmtMsgTime(message.created_at);
 
   const openPicker = () => {
     if (hideTimer.current) {
@@ -103,7 +112,10 @@ export default function VideoMessage({
       onTouchCancel={cancelLongPress}
     >
       {!isMe && isGroup && senderName && (
-        <span className={styles.senderName}>{senderName}</span>
+        <span className={styles.senderName}>
+          {senderName}
+          {timeLabel && <span className={styles.senderTime}> · {timeLabel}</span>}
+        </span>
       )}
 
       <div
@@ -139,7 +151,6 @@ export default function VideoMessage({
           </button>
         </div>
 
-        {/* Slim footer: caption + small react toggle for touch */}
         <div
           className={styles.footer}
           onMouseEnter={openPicker}
@@ -156,20 +167,22 @@ export default function VideoMessage({
             )}
           </div>
 
-          <button
-            type="button"
-            className={styles.reactBtn}
-            title="React"
-            onClick={(e) => {
-              e.stopPropagation();
-              setPickerOpen((v) => !v);
-            }}
-          >
-            😊
-          </button>
+          <div className={styles.footerRight}>
+            {timeLabel && <span className={styles.msgTime}>{timeLabel}</span>}
+            <button
+              type="button"
+              className={styles.reactBtn}
+              title="React"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPickerOpen((v) => !v);
+              }}
+            >
+              😊
+            </button>
+          </div>
         </div>
 
-        {/* Floating horizontal scrollable capsule (Telegram style) */}
         {pickerOpen && (
           <div
             className={styles.pickerBar}

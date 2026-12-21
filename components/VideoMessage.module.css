@@ -6,7 +6,9 @@
 }
 .wrapMe { align-self: flex-end; align-items: flex-end; }
 .wrapOther { align-self: flex-start; align-items: flex-start; }
+
 .senderName { font-size: 0.72rem; color: #a1a1aa; margin-left: 4px; }
+.senderTime { color: #71717a; font-weight: 500; }
 
 .card {
   position: relative;
@@ -79,6 +81,20 @@
   flex-shrink: 0;
 }
 
+.footerRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.msgTime {
+  font-size: 0.66rem;
+  color: #71717a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .reactBtn {
   background: transparent;
   border: 1px solid #27272a;
@@ -93,7 +109,6 @@
 }
 .reactBtn:hover { background: #27272a; }
 
-/* Telegram-style floating horizontal capsule */
 .pickerBar {
   position: absolute;
   right: 6px;
@@ -116,10 +131,7 @@
   -ms-overflow-style: none;
   -webkit-overflow-scrolling: touch;
 }
-
-.pickerBar::-webkit-scrollbar {
-  display: none;
-}
+.pickerBar::-webkit-scrollbar { display: none; }
 
 .pickerEmoji {
   background: transparent;

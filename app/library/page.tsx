@@ -18,6 +18,7 @@ interface SavedClip {
   clip_start: number | null;
   clip_end: number | null;
   section_id: number | null;
+  created_at?: string | null;
 }
 interface Snapshot {
   id: number;
@@ -38,6 +39,19 @@ function formatTime(seconds: number) {
   const s = Math.floor(seconds % 60);
   if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function formatSavedDateTime(iso?: string | null) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '';
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
 function parseTime(timeStr: string) {
@@ -62,7 +76,7 @@ export default function LibraryPage() {
   const [clips, setClips] = useState<SavedClip[]>([]);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [sections, setSections] = useState<Section[]>([]);
-  const [activeSection, setActiveSection] = useState<string>('all'); // 'all' | 'uncat' | 'snapshots' | 'sec-<id>'
+  const [activeSection, setActiveSection] = useState<string>('all');
   const [newSectionName, setNewSectionName] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
@@ -82,23 +96,12 @@ export default function LibraryPage() {
   const previewVideoId = getYouTubeId(newVideoUrl.trim());
   const previewMeta = useVideoMeta(previewVideoId);
 
-  const newStartSec =
-    newStart.trim() === ''
-      ? null
-      : Number.isFinite(parseTime(newStart))
-        ? parseTime(newStart)
-        : null;
-  const newEndSec =
-    newEnd.trim() === ''
-      ? null
-      : Number.isFinite(parseTime(newEnd))
-        ? parseTime(newEnd)
-        : null;
+  const newStartSec = newStart.trim() === '' ? null : Number.isFinite(parseTime(newStart)) ? parseTime(newStart) : null;
+  const newEndSec = newEnd.trim() === '' ? null : Number.isFinite(parseTime(newEnd)) ? parseTime(newEnd) : null;
 
-  const previewClipLabel =
-    newStartSec !== null && newEndSec !== null
-      ? `${formatTime(newStartSec)} - ${formatTime(newEndSec)}`
-      : null;
+  const previewClipLabel = newStartSec !== null && newEndSec !== null
+    ? `${formatTime(newStartSec)} - ${formatTime(newEndSec)}`
+    : null;
 
   useEffect(() => {
     setPreviewCurrentTime(0);
@@ -228,19 +231,16 @@ export default function LibraryPage() {
         a.remove();
         return;
       }
-
       const res = await fetch(`/api/thumbnail?videoId=${encodeURIComponent(snap.video_id)}`);
       if (!res.ok) throw new Error('Thumbnail download failed');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
-
       const a = document.createElement('a');
       a.href = url;
       a.download = `beam-snapshot-${snap.id}.jpg`;
       document.body.appendChild(a);
       a.click();
       a.remove();
-
       setTimeout(() => URL.revokeObjectURL(url), 2000);
     } catch (e: any) {
       alert(e?.message || 'Could not download snapshot');
@@ -273,13 +273,7 @@ export default function LibraryPage() {
 
     let payload: any;
     if (snap.image_data_url) {
-      payload = {
-        user_id: userId,
-        image_url: snap.image_data_url,
-        kind: 'media',
-        caption,
-        expires_at: expiresAt,
-      };
+      payload = { user_id: userId, image_url: snap.image_data_url, kind: 'media', caption, expires_at: expiresAt };
     } else {
       payload = {
         user_id: userId,
@@ -292,7 +286,6 @@ export default function LibraryPage() {
         expires_at: expiresAt,
       };
     }
-
     const { error } = await supabase.from('stories').insert(payload);
     if (error) alert(error.message);
     else alert('Story posted (expires in 12 hours)');
@@ -311,9 +304,7 @@ export default function LibraryPage() {
     let end = clip.clip_end ?? start + 120;
     if (end <= start) end = start + 120;
     if (end - start > 120) end = start + 120;
-
     const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
-
     const { error } = await supabase.from('stories').insert({
       user_id: userId,
       image_url: null,
@@ -324,7 +315,6 @@ export default function LibraryPage() {
       caption: clip.content || null,
       expires_at: expiresAt,
     });
-
     if (error) alert(error.message);
     else alert('Story posted (expires in 12 hours)');
   };
@@ -340,10 +330,7 @@ export default function LibraryPage() {
       note: null,
     });
     if (error) alert(error.message);
-    else {
-      alert('Snapshot saved to Snapshots');
-      fetchData();
-    }
+    else { alert('Snapshot saved to Snapshots'); fetchData(); }
   };
 
   if (isLoading) {
@@ -371,32 +358,19 @@ export default function LibraryPage() {
         <aside className={styles.sidebar}>
           <div>
             <div className={styles.sidebarTitle}>Sections</div>
-            <button
-              onClick={() => setActiveSection('all')}
-              className={`${styles.sectionBtn} ${activeSection === 'all' ? styles.sectionBtnActive : ''}`}
-            >
+            <button onClick={() => setActiveSection('all')} className={`${styles.sectionBtn} ${activeSection === 'all' ? styles.sectionBtnActive : ''}`}>
               📁 All Saved <span>{clips.length}</span>
             </button>
-            <button
-              onClick={() => setActiveSection('uncat')}
-              className={`${styles.sectionBtn} ${activeSection === 'uncat' ? styles.sectionBtnActive : ''}`}
-            >
+            <button onClick={() => setActiveSection('uncat')} className={`${styles.sectionBtn} ${activeSection === 'uncat' ? styles.sectionBtnActive : ''}`}>
               📥 Uncategorized <span>{clips.filter(c => !c.section_id).length}</span>
             </button>
-            <button
-              onClick={() => setActiveSection('snapshots')}
-              className={`${styles.sectionBtn} ${activeSection === 'snapshots' ? styles.sectionBtnActive : ''}`}
-            >
+            <button onClick={() => setActiveSection('snapshots')} className={`${styles.sectionBtn} ${activeSection === 'snapshots' ? styles.sectionBtnActive : ''}`}>
               📸 Snapshots <span>{snapshots.length}</span>
             </button>
             {sections.map(sec => {
               const key = `sec-${sec.id}`;
               return (
-                <button
-                  key={sec.id}
-                  onClick={() => setActiveSection(key)}
-                  className={`${styles.sectionBtn} ${activeSection === key ? styles.sectionBtnActive : ''}`}
-                >
+                <button key={sec.id} onClick={() => setActiveSection(key)} className={`${styles.sectionBtn} ${activeSection === key ? styles.sectionBtnActive : ''}`}>
                   🗂️ {sec.name} <span>{clips.filter(c => c.section_id === sec.id).length}</span>
                 </button>
               );
@@ -404,13 +378,7 @@ export default function LibraryPage() {
           </div>
 
           <form onSubmit={handleCreateSection} className={styles.addSectionForm}>
-            <input
-              type="text"
-              placeholder="New Section..."
-              value={newSectionName}
-              onChange={(e) => setNewSectionName(e.target.value)}
-              className={styles.inputSection}
-            />
+            <input type="text" placeholder="New Section..." value={newSectionName} onChange={(e) => setNewSectionName(e.target.value)} className={styles.inputSection} />
             <button type="submit" className={styles.addSectionBtn}>+</button>
           </form>
         </aside>
@@ -420,7 +388,7 @@ export default function LibraryPage() {
             <div className={styles.grid}>
               {snapshots.length === 0 && (
                 <div style={{ color: '#a1a1aa', gridColumn: '1 / -1', textAlign: 'center', marginTop: '2rem' }}>
-                  No snapshots yet. Use the 📸 button while a video is playing.
+                  No snapshots yet. Right-click a video in chat and choose “Save Snapshot”.
                 </div>
               )}
               {snapshots.map((snap) => (
@@ -433,6 +401,9 @@ export default function LibraryPage() {
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <p className={styles.snapshotTitle}>{snap.title || 'YouTube video'}</p>
                       {snap.note && <p className={styles.snapshotNote}>{snap.note}</p>}
+                      {snap.created_at && (
+                        <p className={styles.savedDate}>Saved {formatSavedDateTime(snap.created_at)}</p>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -465,8 +436,6 @@ export default function LibraryPage() {
                       start={clip.clip_start}
                       end={clip.clip_end}
                       clipLabel={isClip ? `${formatTime(clip.clip_start!)} - ${formatTime(clip.clip_end!)}` : null}
-                      showSnapshotButton
-                      onSnapshot={(t) => quickSaveSnapshot(clip.video_id, t)}
                     />
                     <div className={styles.cardFooter}>
                       <div style={{ flex: 1, minWidth: 0 }}>
@@ -474,21 +443,16 @@ export default function LibraryPage() {
                           {isClip ? `${formatTime(clip.clip_start!)} - ${formatTime(clip.clip_end!)}` : 'Full Video'}
                         </span>
                         <p className={styles.comment}>{clip.content || "No note saved."}</p>
-                        <select
-                          className={styles.moveSelect}
-                          value={clip.section_id || ''}
-                          onChange={(e) => handleMoveClip(clip.id, e.target.value)}
-                        >
+                        {clip.created_at && (
+                          <p className={styles.savedDate}>Saved {formatSavedDateTime(clip.created_at)}</p>
+                        )}
+                        <select className={styles.moveSelect} value={clip.section_id || ''} onChange={(e) => handleMoveClip(clip.id, e.target.value)}>
                           <option value="">Uncategorized</option>
                           {sections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                         </select>
                       </div>
                       <div className={styles.cardActions}>
-                        <button
-                          type="button"
-                          className={styles.storyBtn}
-                          onClick={() => useClipAsStory(clip)}
-                        >
+                        <button type="button" className={styles.storyBtn} onClick={() => useClipAsStory(clip)}>
                           📖 Story
                         </button>
                         <button onClick={() => handleDeleteClip(clip.id)} className={styles.deleteBtn} aria-label="Delete">🗑️</button>
@@ -503,30 +467,12 @@ export default function LibraryPage() {
       </div>
 
       {snapshotMenu && (
-        <div
-          className={styles.contextMenu}
-          style={{ top: snapshotMenu.y, left: snapshotMenu.x }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button type="button" className={styles.contextMenuItem} onClick={() => downloadSnapshot(snapshotMenu.snapshot)}>
-            ⬇️ Download
-          </button>
-          <button type="button" className={styles.contextMenuItem} onClick={() => useSnapshotAsProfile(snapshotMenu.snapshot)}>
-            👤 Use as profile
-          </button>
-          <button type="button" className={styles.contextMenuItem} onClick={() => useSnapshotAsWallpaper(snapshotMenu.snapshot)}>
-            🎨 Use as chat wallpaper
-          </button>
-          <button type="button" className={styles.contextMenuItem} onClick={() => useSnapshotAsStory(snapshotMenu.snapshot)}>
-            📖 Use as story
-          </button>
-          <button
-            type="button"
-            className={`${styles.contextMenuItem} ${styles.contextMenuItemDanger}`}
-            onClick={() => deleteSnapshot(snapshotMenu.snapshot.id)}
-          >
-            🗑️ Delete
-          </button>
+        <div className={styles.contextMenu} style={{ top: snapshotMenu.y, left: snapshotMenu.x }} onClick={(e) => e.stopPropagation()}>
+          <button type="button" className={styles.contextMenuItem} onClick={() => downloadSnapshot(snapshotMenu.snapshot)}>⬇️ Download</button>
+          <button type="button" className={styles.contextMenuItem} onClick={() => useSnapshotAsProfile(snapshotMenu.snapshot)}>👤 Use as profile</button>
+          <button type="button" className={styles.contextMenuItem} onClick={() => useSnapshotAsWallpaper(snapshotMenu.snapshot)}>🎨 Use as chat wallpaper</button>
+          <button type="button" className={styles.contextMenuItem} onClick={() => useSnapshotAsStory(snapshotMenu.snapshot)}>📖 Use as story</button>
+          <button type="button" className={`${styles.contextMenuItem} ${styles.contextMenuItemDanger}`} onClick={() => deleteSnapshot(snapshotMenu.snapshot.id)}>🗑️ Delete</button>
         </div>
       )}
 
@@ -534,19 +480,10 @@ export default function LibraryPage() {
         <div className={styles.modalOverlay}>
           <div className={styles.modalContent}>
             <h2 className={styles.modalTitle}>➕ Add YouTube Video / Clip</h2>
-
             <div className={styles.modalField}>
               <label>YouTube Link</label>
-              <input
-                type="text"
-                value={newVideoUrl}
-                onChange={(e) => setNewVideoUrl(e.target.value)}
-                className={styles.modalInput}
-                placeholder="https://youtube.com/watch?v=..."
-                autoFocus
-              />
+              <input type="text" value={newVideoUrl} onChange={(e) => setNewVideoUrl(e.target.value)} className={styles.modalInput} placeholder="https://youtube.com/watch?v=..." autoFocus />
             </div>
-
             {previewVideoId && (
               <div className={styles.previewWrap}>
                 <YouTubePlayer
@@ -555,18 +492,12 @@ export default function LibraryPage() {
                   end={newEndSec}
                   clipLabel={previewClipLabel}
                   showClipHint={previewDuration === 0}
-                  showSnapshotButton
-                  onSnapshot={(t) => quickSaveSnapshot(previewVideoId, t)}
                   onTimeUpdate={setPreviewCurrentTime}
                   onDurationChange={setPreviewDuration}
                 />
               </div>
             )}
-
-            {previewMeta?.title && (
-              <div className={styles.previewTitle}>{previewMeta.title}</div>
-            )}
-
+            {previewMeta?.title && <div className={styles.previewTitle}>{previewMeta.title}</div>}
             {previewVideoId && (
               <ClipRangeSlider
                 duration={previewDuration}
@@ -578,26 +509,19 @@ export default function LibraryPage() {
                 onReset={() => { setNewStart(''); setNewEnd(''); }}
               />
             )}
-
             <div className={styles.timeInputs}>
               <div className={styles.timeField}>
                 <label>Start Time (optional)</label>
                 <div className={styles.timeInputRow}>
                   <input type="text" value={newStart} onChange={(e) => setNewStart(e.target.value)} className={styles.timeInput} placeholder="e.g. 1:20" />
                   {previewVideoId && (
-                    <button
-                      type="button"
-                      className={styles.useCurrentBtn}
-                      onClick={() => {
-                        setNewStart(formatTime(previewCurrentTime));
-                        if (!newEnd.trim()) {
-                          const dur = previewDuration > 0 ? previewDuration : previewCurrentTime + 30;
-                          setNewEnd(formatTime(Math.min(dur, previewCurrentTime + 30)));
-                        }
-                      }}
-                    >
-                      Use current
-                    </button>
+                    <button type="button" className={styles.useCurrentBtn} onClick={() => {
+                      setNewStart(formatTime(previewCurrentTime));
+                      if (!newEnd.trim()) {
+                        const dur = previewDuration > 0 ? previewDuration : previewCurrentTime + 30;
+                        setNewEnd(formatTime(Math.min(dur, previewCurrentTime + 30)));
+                      }
+                    }}>Use current</button>
                   )}
                 </div>
               </div>
@@ -606,30 +530,21 @@ export default function LibraryPage() {
                 <div className={styles.timeInputRow}>
                   <input type="text" value={newEnd} onChange={(e) => setNewEnd(e.target.value)} className={styles.timeInput} placeholder="e.g. 2:15" />
                   {previewVideoId && (
-                    <button
-                      type="button"
-                      className={styles.useCurrentBtn}
-                      onClick={() => {
-                        setNewEnd(formatTime(previewCurrentTime));
-                        if (!newStart.trim()) setNewStart('0:00');
-                      }}
-                    >
-                      Use current
-                    </button>
+                    <button type="button" className={styles.useCurrentBtn} onClick={() => {
+                      setNewEnd(formatTime(previewCurrentTime));
+                      if (!newStart.trim()) setNewStart('0:00');
+                    }}>Use current</button>
                   )}
                 </div>
               </div>
             </div>
-
             <p className={styles.modalHint}>
               ▶ Click the video above to play and load its timeline. Leave both time fields blank to save the whole video, or fill both to save a clipped part.
             </p>
-
             <div className={styles.modalField}>
               <label>Note (optional)</label>
               <input type="text" value={newComment} onChange={(e) => setNewComment(e.target.value)} className={styles.modalInput} placeholder="e.g., Watch this part later" />
             </div>
-
             <div className={styles.modalField}>
               <label>Assign to Section</label>
               <select value={newSectionId} onChange={(e) => setNewSectionId(e.target.value)} className={styles.modalInput}>
@@ -637,7 +552,6 @@ export default function LibraryPage() {
                 {sections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </div>
-
             <div className={styles.modalButtons}>
               <button type="button" onClick={() => setAddModalOpen(false)} className={styles.cancelBtn}>Cancel</button>
               <button type="button" onClick={handleAddVideo} className={styles.confirmBtn} disabled={isSaving}>

@@ -1,19 +1,19 @@
 'use client';
 
-import VideoMessage from '@/components/VideoMessage';
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { Fragment, useState, useEffect, useRef, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import YouTubePlayer from '@/components/YouTubePlayer';
 import ClipRangeSlider from '@/components/ClipRangeSlider';
+import VideoMessage from '@/components/VideoMessage';
+import InstallPrompt from '@/components/install-prompt';
 import { useMiniPlayer } from '@/components/mini-player';
 import { useRouter } from 'next/navigation';
 import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import styles from './page.module.css';
 import { useVideoMeta, getYouTubeThumbnail } from '@/lib/video-meta';
-import InstallPrompt from '@/components/install-prompt';
 
 const supabase = createClient();
-const MENU_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🙏', '🫡', '🤐', '👌🏻', '😁', '💔', '👀', '✅', '🤞🏼', '🤝', '🙌🏼', '😍', '🕊', '🥳', '😱', '😎', '💪'];
+const MENU_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🙏'];
 
 interface Message {
   id: number | string;
@@ -95,8 +95,7 @@ function formatTime(seconds: number) {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.floor(seconds % 60);
-  if (h > 0)
-    return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
@@ -112,9 +111,31 @@ function formatRelativeTime(iso: string | null | undefined) {
   if (diffHr < 24) return `${diffHr}h`;
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay < 7) return `${diffDay}d`;
-  return new Date(iso).toLocaleDateString(undefined, {
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function formatMsgTime(iso?: string | null) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function formatDateDivider(iso?: string | null) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '';
+  const now = new Date();
+  const startOf = (x: Date) =>
+    new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((startOf(now) - startOf(d)) / 86400000);
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  return d.toLocaleDateString(undefined, {
+    weekday: 'short',
     month: 'short',
     day: 'numeric',
+    year: d.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
   });
 }
 
@@ -286,10 +307,7 @@ export default function ChatPage() {
     setIsSidebarCollapsed((prev) => {
       const next = !prev;
       try {
-        window.localStorage.setItem(
-          'beam:sidebar-collapsed',
-          next ? '1' : '0'
-        );
+        window.localStorage.setItem('beam:sidebar-collapsed', next ? '1' : '0');
       } catch {}
       return next;
     });
@@ -414,6 +432,19 @@ export default function ChatPage() {
     }
   }, [conversations]);
 
+  // Prefill composer if coming from PWA Share Target (?share=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const shared = params.get('share');
+      if (shared) {
+        setVideoUrl(decodeURIComponent(shared));
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+    } catch {}
+  }, []);
+
   const isChatVisibleNow = useCallback((convId: number) => {
     if (
       typeof document === 'undefined' ||
@@ -498,14 +529,9 @@ export default function ChatPage() {
             },
           };
         });
-        const target = updated.find(
-          (c) => c.id === newMsg.conversation_id
-        );
+        const target = updated.find((c) => c.id === newMsg.conversation_id);
         if (!target) return updated;
-        return [
-          target,
-          ...updated.filter((c) => c.id !== newMsg.conversation_id),
-        ];
+        return [target, ...updated.filter((c) => c.id !== newMsg.conversation_id)];
       });
       if (
         isChatVisibleNow(newMsg.conversation_id) &&
@@ -639,7 +665,20 @@ export default function ChatPage() {
         data: { session },
       } = await supabase.auth.getSession();
       if (!session) {
-        router.push('/login');
+        // Preserve ?share= through login
+        let next = '/';
+        try {
+          const search =
+            typeof window !== 'undefined' ? window.location.search : '';
+          if (search && new URLSearchParams(search).get('share')) {
+            next = `/${search}`;
+          }
+        } catch {}
+        if (next !== '/') {
+          router.push(`/login?next=${encodeURIComponent(next)}`);
+        } else {
+          router.push('/login');
+        }
         return;
       }
       setUser(session.user);
@@ -795,8 +834,7 @@ export default function ChatPage() {
                     profiles: {
                       ...s.profiles,
                       username: updated.username ?? s.profiles.username,
-                      avatar_url:
-                        updated.avatar_url ?? s.profiles.avatar_url,
+                      avatar_url: updated.avatar_url ?? s.profiles.avatar_url,
                     },
                   }
                 : s
@@ -808,8 +846,7 @@ export default function ChatPage() {
                   ...prev,
                   profiles: {
                     ...prev.profiles,
-                    username:
-                      updated.username ?? prev.profiles.username,
+                    username: updated.username ?? prev.profiles.username,
                     avatar_url:
                       updated.avatar_url ?? prev.profiles.avatar_url,
                   },
@@ -823,10 +860,8 @@ export default function ChatPage() {
                     ...c,
                     profiles: {
                       ...c.profiles,
-                      username:
-                        updated.username ?? c.profiles.username,
-                      avatar_url:
-                        updated.avatar_url ?? c.profiles.avatar_url,
+                      username: updated.username ?? c.profiles.username,
+                      avatar_url: updated.avatar_url ?? c.profiles.avatar_url,
                     },
                   }
                 : c
@@ -859,9 +894,7 @@ export default function ChatPage() {
             ),
           });
           setConversations((prev) =>
-            prev.map((c) =>
-              c.id === updated.conversation_id ? apply(c) : c
-            )
+            prev.map((c) => (c.id === updated.conversation_id ? apply(c) : c))
           );
           setActiveConv((prev) =>
             prev && prev.id === updated.conversation_id ? apply(prev) : prev
@@ -949,9 +982,7 @@ export default function ChatPage() {
           const updated = payload.new as Message;
           setMessages((current) =>
             current.map((m) =>
-              String(m.id) === String(updated.id)
-                ? { ...m, ...updated }
-                : m
+              String(m.id) === String(updated.id) ? { ...m, ...updated } : m
             )
           );
         }
@@ -1010,8 +1041,7 @@ export default function ChatPage() {
     setIsCreatingChat(true);
     const { data, error } = await supabase.rpc('create_conversation', {
       participant_ids: selectedUsers,
-      group_name:
-        selectedUsers.length > 1 ? groupName || 'New Group' : null,
+      group_name: selectedUsers.length > 1 ? groupName || 'New Group' : null,
     });
     if (error) {
       alert('Error creating chat: ' + error.message);
@@ -1196,7 +1226,8 @@ export default function ChatPage() {
       (Number.isFinite(parseTime(composeEnd)) &&
         parseTime(composeEnd) <= previewCurrentTime)
     ) {
-      const dur = previewDuration > 0 ? previewDuration : previewCurrentTime + 30;
+      const dur =
+        previewDuration > 0 ? previewDuration : previewCurrentTime + 30;
       const endVal = Math.max(
         previewCurrentTime + 1,
         Math.min(dur, previewCurrentTime + 30)
@@ -1247,8 +1278,7 @@ export default function ChatPage() {
       title: meta?.title ?? null,
       channel: meta?.channel ?? null,
       thumbnail_url:
-        meta?.thumbnailUrl ||
-        getYouTubeThumbnail(snapshotTarget.videoId),
+        meta?.thumbnailUrl || getYouTubeThumbnail(snapshotTarget.videoId),
       image_data_url: imageDataUrl,
       note: snapshotNote.trim() || null,
     });
@@ -1930,68 +1960,89 @@ export default function ChatPage() {
               : undefined
           }
         >
-          {messages.map((msg) => {
+          {messages.map((msg, idx) => {
             const isMe = msg.user_id === user?.id;
             const sender = activeConv?.participants.find((p) => p.id === msg.user_id);
             const readStatus = getReadStatus(msg);
+            const prevMsg = idx > 0 ? messages[idx - 1] : null;
+            const showDateDivider =
+              idx === 0 ||
+              (!!msg.created_at &&
+                !!prevMsg?.created_at &&
+                new Date(msg.created_at).toDateString() !==
+                  new Date(prevMsg.created_at).toDateString());
+            const msgTime = formatMsgTime(msg.created_at);
 
             if (msg.deleted_for_everyone) {
               return (
-                <div
-                  key={msg.id}
-                  className={`${styles.messageRow} ${isMe ? styles.messageRowMe : styles.messageRowOther}`}
-                >
-                  {!isMe && activeConv?.is_group && (
-                    <span className={styles.senderName}>
-                      {sender?.username || 'User'}
-                    </span>
+                <Fragment key={msg.id}>
+                  {showDateDivider && (
+                    <div className={styles.dateDivider}>
+                      <span>{formatDateDivider(msg.created_at)}</span>
+                    </div>
                   )}
                   <div
-                    className={`${styles.bubble} ${isMe ? styles.bubbleMe : styles.bubbleOther} ${styles.deletedBubble}`}
+                    className={`${styles.messageRow} ${isMe ? styles.messageRowMe : styles.messageRowOther}`}
                   >
-                    <p className={styles.deletedText}>🚫 This message was deleted</p>
+                    {!isMe && activeConv?.is_group && (
+                      <span className={styles.senderName}>
+                        {sender?.username || 'User'}
+                      </span>
+                    )}
+                    <div
+                      className={`${styles.bubble} ${isMe ? styles.bubbleMe : styles.bubbleOther} ${styles.deletedBubble}`}
+                    >
+                      <p className={styles.deletedText}>🚫 This message was deleted</p>
+                    </div>
                   </div>
-                </div>
+                </Fragment>
               );
             }
 
             if (msg.video_id) {
               return (
-                <div
-                  key={msg.id}
-                  className={`${styles.messageRow} ${isMe ? styles.messageRowMe : styles.messageRowOther}`}
-                >
-                  <VideoMessage
-                    message={{
-                      id: msg.id,
-                      content: msg.content,
-                      video_id: msg.video_id,
-                      clip_start: msg.clip_start,
-                      clip_end: msg.clip_end,
-                      user_id: msg.user_id,
-                      reactions: msg.reactions,
-                      deleted_for_everyone: msg.deleted_for_everyone,
-                    }}
-                    isMe={isMe}
-                    isGroup={!!activeConv?.is_group}
-                    senderName={sender?.username || 'User'}
-                    currentUserId={user?.id || ''}
-                    onTimeUpdate={(id, t) => {
-                      messageTimesRef.current[String(id)] = t;
-                    }}
-                    onOpenMenu={(x, y, m) => openContextMenu(x, y, m)}
-                    onToggleReaction={(m, emoji) => toggleReaction(m, emoji)}
-                  />
-                  {isMe && readStatus && (
-                    <div className={styles.messageMeta}>
-                      <span
-                        className={`${styles.seenText} ${readStatus.seen ? styles.seenTextSeen : ''}`}
-                      >
-                        {readStatus.text}
-                      </span>
+                <Fragment key={msg.id}>
+                  {showDateDivider && (
+                    <div className={styles.dateDivider}>
+                      <span>{formatDateDivider(msg.created_at)}</span>
                     </div>
                   )}
-                </div>
+                  <div
+                    className={`${styles.messageRow} ${isMe ? styles.messageRowMe : styles.messageRowOther}`}
+                  >
+                    <VideoMessage
+                      message={{
+                        id: msg.id,
+                        created_at: msg.created_at,
+                        content: msg.content,
+                        video_id: msg.video_id,
+                        clip_start: msg.clip_start,
+                        clip_end: msg.clip_end,
+                        user_id: msg.user_id,
+                        reactions: msg.reactions,
+                        deleted_for_everyone: msg.deleted_for_everyone,
+                      }}
+                      isMe={isMe}
+                      isGroup={!!activeConv?.is_group}
+                      senderName={sender?.username || 'User'}
+                      currentUserId={user?.id || ''}
+                      onTimeUpdate={(id, t) => {
+                        messageTimesRef.current[String(id)] = t;
+                      }}
+                      onOpenMenu={(x, y, m) => openContextMenu(x, y, m)}
+                      onToggleReaction={(m, emoji) => toggleReaction(m, emoji)}
+                    />
+                    {isMe && readStatus && (
+                      <div className={styles.messageMeta}>
+                        <span
+                          className={`${styles.seenText} ${readStatus.seen ? styles.seenTextSeen : ''}`}
+                        >
+                          {readStatus.text}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </Fragment>
               );
             }
 
@@ -2001,61 +2052,68 @@ export default function ChatPage() {
             );
 
             return (
-              <div
-                key={msg.id}
-                className={`${styles.messageRow} ${isMe ? styles.messageRowMe : styles.messageRowOther}`}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  openContextMenu(e.clientX, e.clientY, msg);
-                }}
-                onTouchStart={(e) => startTouchPress(e, msg)}
-                onTouchMove={cancelTouchPress}
-                onTouchEnd={cancelTouchPress}
-                onTouchCancel={cancelTouchPress}
-              >
-                {!isMe && activeConv?.is_group && (
-                  <span className={styles.senderName}>
-                    {sender?.username || 'User'}
-                  </span>
+              <Fragment key={msg.id}>
+                {showDateDivider && (
+                  <div className={styles.dateDivider}>
+                    <span>{formatDateDivider(msg.created_at)}</span>
+                  </div>
                 )}
                 <div
-                  className={`${styles.bubble} ${isMe ? styles.bubbleMe : styles.bubbleOther}`}
+                  className={`${styles.messageRow} ${isMe ? styles.messageRowMe : styles.messageRowOther}`}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    openContextMenu(e.clientX, e.clientY, msg);
+                  }}
+                  onTouchStart={(e) => startTouchPress(e, msg)}
+                  onTouchMove={cancelTouchPress}
+                  onTouchEnd={cancelTouchPress}
+                  onTouchCancel={cancelTouchPress}
                 >
-                  <div className={styles.textContent}>
-                    <p>{msg.content}</p>
+                  {!isMe && activeConv?.is_group && (
+                    <span className={styles.senderName}>
+                      {sender?.username || 'User'}
+                    </span>
+                  )}
+                  <div
+                    className={`${styles.bubble} ${isMe ? styles.bubbleMe : styles.bubbleOther}`}
+                  >
+                    <div className={styles.textContent}>
+                      <p>{msg.content}</p>
+                    </div>
+                  </div>
+                  {entries.length > 0 && (
+                    <div className={styles.textReactionsRow}>
+                      {entries.map(([emoji, ids]) => {
+                        const mine = ids.includes(user?.id);
+                        return (
+                          <button
+                            key={emoji}
+                            type="button"
+                            className={`${styles.reactionPill} ${mine ? styles.reactionPillMine : ''}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleReaction(msg, emoji);
+                            }}
+                          >
+                            <span>{emoji}</span>
+                            <span className={styles.reactionCount}>{ids.length}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className={styles.messageMetaRow}>
+                    {msgTime && <span className={styles.messageTime}>{msgTime}</span>}
+                    {isMe && readStatus && (
+                      <span
+                        className={`${styles.seenText} ${readStatus.seen ? styles.seenTextSeen : ''}`}
+                      >
+                        {readStatus.text}
+                      </span>
+                    )}
                   </div>
                 </div>
-                {entries.length > 0 && (
-                  <div className={styles.textReactionsRow}>
-                    {entries.map(([emoji, ids]) => {
-                      const mine = ids.includes(user?.id);
-                      return (
-                        <button
-                          key={emoji}
-                          type="button"
-                          className={`${styles.reactionPill} ${mine ? styles.reactionPillMine : ''}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleReaction(msg, emoji);
-                          }}
-                        >
-                          <span>{emoji}</span>
-                          <span className={styles.reactionCount}>{ids.length}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                {isMe && readStatus && (
-                  <div className={styles.messageMeta}>
-                    <span
-                      className={`${styles.seenText} ${readStatus.seen ? styles.seenTextSeen : ''}`}
-                    >
-                      {readStatus.text}
-                    </span>
-                  </div>
-                )}
-              </div>
+              </Fragment>
             );
           })}
           <div ref={messagesEndRef} />
@@ -2498,7 +2556,31 @@ export default function ChatPage() {
           style={{ top: contextMenu.y, left: contextMenu.x }}
           onClick={(e) => e.stopPropagation()}
         >
-          
+          {/* Reactions in menu only for text messages (videos use hover picker) */}
+          {!contextMenu.message.deleted_for_everyone &&
+            !contextMenu.message.video_id && (
+              <div className={styles.menuReactionBar}>
+                {MENU_REACTIONS.map((emoji) => {
+                  const active = (
+                    contextMenu.message!.reactions?.[emoji] || []
+                  ).includes(user?.id);
+                  return (
+                    <button
+                      key={emoji}
+                      type="button"
+                      className={`${styles.menuReactionBtn} ${active ? styles.menuReactionBtnActive : ''}`}
+                      onClick={() => {
+                        toggleReaction(contextMenu.message!, emoji);
+                        setContextMenu(null);
+                      }}
+                    >
+                      {emoji}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
           {contextMenu.message.video_id &&
             !contextMenu.message.deleted_for_everyone && (
               <>
@@ -2837,6 +2919,7 @@ export default function ChatPage() {
           {toast}
         </div>
       )}
+
       <InstallPrompt />
     </div>
   );
