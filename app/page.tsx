@@ -6,8 +6,8 @@ import YouTubePlayer from '@/components/YouTubePlayer';
 import ClipRangeSlider from '@/components/ClipRangeSlider';
 import VideoMessage from '@/components/VideoMessage';
 import InstallPrompt from '@/components/install-prompt';
-import DateCalendar from '@/components/date-calendar';
 import SharePicker from '@/components/share-picker';
+import DateCalendar from '@/components/date-calendar';
 import { useMiniPlayer } from '@/components/mini-player';
 import { useRouter } from 'next/navigation';
 import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
@@ -16,12 +16,7 @@ import { useVideoMeta, getYouTubeThumbnail } from '@/lib/video-meta';
 import { getYouTubeId } from '@/lib/youtube';
 
 const supabase = createClient();
-const MENU_REACTIONS = [
-  '👍', '❤️', '😂', '😮', '😢', '🔥', '🙏', '👏', '🎉', '😍',
-  '🤔', '😎', '🥰', '😭', '🤯', '😡', '🤮', '🤝', '💯', '👀',
-  '🤲', '🤞', '👊🏻', '🤜', '👋', '🙏', '👀', '💪', '👂',
-  '✍️', '🙌🏻', '👏', '🤝', '🙋‍♀️', '🙋‍♂️', '🥳', '😤', '😴', '🤑'
-];
+const MENU_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🙏'];
 
 interface Message {
   id: number | string;
@@ -360,6 +355,7 @@ export default function ChatPage() {
   const lastConvIdRef = useRef<number | string | null>(null);
 
   const [mySections, setMySections] = useState<any[]>([]);
+  const [aliases, setAliases] = useState<Record<string, string>>({});
 
   const [clipModalOpen, setClipModalOpen] = useState(false);
   const [clipVideoId, setClipVideoId] = useState<string | null>(null);
@@ -887,6 +883,17 @@ export default function ChatPage() {
         .order('name')
         .then(({ data }) => {
           if (data) setMySections(data);
+        });
+      supabase
+        .from('contact_aliases')
+        .select('contact_id, alias')
+        .eq('owner_id', session.user.id)
+        .then(({ data }) => {
+          if (data) {
+            const map: Record<string, string> = {};
+            data.forEach((row: any) => { map[row.contact_id] = row.alias; });
+            setAliases(map);
+          }
         });
     };
     getUser();
@@ -1848,6 +1855,15 @@ export default function ChatPage() {
     });
   };
 
+  const displayNameFor = useCallback(
+    (userId?: string | null, fallback?: string | null) => {
+      if (!userId) return fallback || 'Unknown';
+      return aliases[userId] || fallback || 'Unknown';
+    },
+    [aliases]
+  );
+
+
   const getReadStatus = (msg: Message) => {
     if (!user || msg.user_id !== user.id) return null;
     if (typeof msg.id === 'string' && msg.id.startsWith('temp-')) {
@@ -1877,8 +1893,8 @@ export default function ChatPage() {
 
   const activeOther = activeConv?.participants.filter(Boolean).find((p) => p.id !== user.id);
   const activeConvName = activeConv?.is_group
-    ? activeConv.name
-    : activeOther?.username || 'Unknown User';
+  ? activeConv.name
+  : displayNameFor(activeOther?.id, activeOther?.username) || 'Unknown User';
   const activeConvAvatar = activeConv?.is_group
     ? null
     : activeOther?.avatar_url ||
@@ -1893,9 +1909,10 @@ export default function ChatPage() {
     if (conv.lastMessage) {
       const lm = conv.lastMessage;
       const isMine = lm.userId === user?.id;
+      const senderUser = conv.participants.find((p) => p.id === lm.userId);
       const sender = isMine
         ? 'You'
-        : conv.participants.find((p) => p.id === lm.userId)?.username ||
+        : displayNameFor(senderUser?.id, senderUser?.username) ||
           (conv.is_group ? 'Someone' : '');
       let body = '';
       if (lm.videoId) {
@@ -1981,10 +1998,17 @@ export default function ChatPage() {
             <div className={styles.sectionTitle}>Online — {onlineUsers.length}</div>
             <div className={styles.onlineList}>
               {onlineUsers.map((u) => (
-                <div key={u.user_id} className={styles.onlineUser} title={u.username}>
+                <div
+                  key={u.user_id}
+                  className={styles.onlineUser}
+                  onClick={() => router.push(`/u/${u.user_id}`)}
+                  style={{ cursor: 'pointer' }}
+                  title={`View ${displayNameFor(u.user_id, u.username)}`}
+                >
                   <div className={styles.onlineDot}></div>
                   <span>
-                    {u.username} {u.user_id === user?.id && '(You)'}
+                    {displayNameFor(u.user_id, u.username)}{' '}
+                    {u.user_id === user?.id && '(You)'}
                   </span>
                 </div>
               ))}
@@ -2011,7 +2035,9 @@ export default function ChatPage() {
               const otherUser = conv.participants
                 .filter(Boolean)
                 .find((p) => p.id !== user.id);
-              const displayName = isDm ? otherUser?.username : conv.name;
+              const displayName = isDm
+                ? displayNameFor(otherUser?.id, otherUser?.username)
+                : conv.name;
               const displayAvatar = isDm
                 ? otherUser?.avatar_url ||
                   `https://api.dicebear.com/7.x/bottts/svg?seed=${otherUser?.id}`
@@ -2112,19 +2138,30 @@ export default function ChatPage() {
               >
                 ←
               </button>
-              {activeConv.is_group ? (
-                <div className={styles.convAvatar}>
-                  {activeConvName?.substring(0, 2).toUpperCase()}
-                </div>
-              ) : (
-                <img src={activeConvAvatar!} className={styles.headerAvatar} alt="" />
-              )}
-              <div className={styles.headerTitleWrap}>
-                <h2>{activeConvName}</h2>
-                {activeConv.is_group && (
-                  <p>{activeConv.participants.length} members</p>
+              <button
+                type="button"
+                className={styles.headerProfileLink}
+                onClick={() => {
+                  if (!activeConv.is_group && activeOther?.id) {
+                    router.push(`/u/${activeOther.id}`);
+                  }
+                }}
+                disabled={activeConv.is_group}
+              >
+                {activeConv.is_group ? (
+                  <div className={styles.convAvatar}>
+                    {activeConvName?.substring(0, 2).toUpperCase()}
+                  </div>
+                ) : (
+                  <img src={activeConvAvatar!} className={styles.headerAvatar} alt="" />
                 )}
-              </div>
+                <div className={styles.headerTitleWrap}>
+                  <h2>{activeConvName}</h2>
+                  {activeConv.is_group && (
+                    <p>{activeConv.participants.length} members</p>
+                  )}
+                </div>
+              </button>
               {activeConv.is_group && (
                 <button
                   type="button"
@@ -2188,7 +2225,7 @@ export default function ChatPage() {
                   >
                     {!isMe && activeConv?.is_group && (
                       <span className={styles.senderName}>
-                        {sender?.username || 'User'}
+                        {displayNameFor(sender?.id, sender?.username)}
                       </span>
                     )}
                     <div
@@ -2222,7 +2259,7 @@ export default function ChatPage() {
                       }}
                       isMe={isMe}
                       isGroup={!!activeConv?.is_group}
-                      senderName={sender?.username || 'User'}
+                      senderName={displayNameFor(sender?.id, sender?.username)}
                       currentUserId={user?.id || ''}
                       onTimeUpdate={(id, t) => {
                         messageTimesRef.current[String(id)] = t;
@@ -2268,7 +2305,7 @@ export default function ChatPage() {
                 >
                   {!isMe && activeConv?.is_group && (
                     <span className={styles.senderName}>
-                      {sender?.username || 'User'}
+                      {displayNameFor(sender?.id, sender?.username)}
                     </span>
                   )}
                   <div
@@ -2805,7 +2842,18 @@ export default function ChatPage() {
                 })}
               </div>
             )}
-
+          {contextMenu.message.user_id !== user?.id && (
+            <button
+              type="button"
+              className={styles.contextMenuItem}
+              onClick={() => {
+                router.push(`/u/${contextMenu.message!.user_id}`);
+                setContextMenu(null);
+              }}
+            >
+              👤 View profile
+            </button>
+          )}
           {contextMenu.message.video_id &&
             !contextMenu.message.deleted_for_everyone && (
               <>

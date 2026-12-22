@@ -1547,3 +1547,27 @@
   color: #71717a;
   font-variant-numeric: tabular-nums;
 }
+
+.headerProfileLink {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  padding: 4px;
+  margin: -4px;
+  border-radius: 10px;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  transition: background 0.15s;
+}
+.headerProfileLink:not(:disabled):hover {
+  background: var(--surface-hover, #27272a);
+}
+.headerProfileLink:disabled {
+  cursor: default;
+  opacity: 1;
+}
